@@ -13,7 +13,7 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
  * never holds another). Under the home's cache, not `/tmp`, whose many entries slow every build under it.
  */
 export async function pluginCopy(): Promise<string> {
-	const parent = join(homedir(), ".cache", "olly-voice-test");
+	const parent = join(homedir(), ".cache", "pi-roam-voice-enhanced-test");
 	await mkdir(parent, { recursive: true });
 	const copy = await mkdtemp(join(parent, "plugin-"));
 	for (const name of await readdir(ROOT))

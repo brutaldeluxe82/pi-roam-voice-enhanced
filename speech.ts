@@ -237,7 +237,7 @@ export async function maySend(session: SessionId, principal: PiRoamPrincipal, ct
 }
 
 /** The refusal of anyone but a signed-in person. */
-const NOT_PERSON = deny("olly.voice: voice mode is a signed-in person's");
+const NOT_PERSON = deny("pi-roam-voice-enhanced: voice mode is a signed-in person's");
 
 /** Serves the Speech service kind, `ServiceState` and `VoiceService` on `host`. */
 export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
@@ -330,7 +330,9 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				const ref =
 					thing && (await ctx.get(SpeechKind.contract, { workspace: PI_WORKSPACE, thing }).catch(() => undefined));
 				if (thing === undefined || ref?.setOwn === undefined || principal.kind !== "person")
-					throw forbidden("olly.voice: setting voice mode up or removing it needs Manage on the speech service");
+					throw forbidden(
+						"pi-roam-voice-enhanced: setting voice mode up or removing it needs Manage on the speech service",
+					);
 				return thing;
 			};
 			return {
@@ -352,7 +354,9 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 					const speech = await managed(ctx);
 					const { phase } = own.progress.value;
 					if (phase === "starting" || phase === "downloading")
-						throw forbidden("olly.voice: the models can't be removed while they download or the server starts");
+						throw forbidden(
+							"pi-roam-voice-enhanced: the models can't be removed while they download or the server starts",
+						);
 					// First the acceptance: from here on nothing starts it again, and everyone's voice mode ends.
 					await store.forget({ speech }, ctx);
 					await own.removeModels(ctx);
@@ -365,9 +369,9 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 					// The calling sign-in, not the object's principal: one object serves every sign-in of the person.
 					const signedIn = ctx.principal as PiRoamPrincipal | undefined;
 					if (signedIn?.kind !== "person" || signedIn.signIn === undefined)
-						throw forbidden("olly.voice: the voice room needs a person's sign-in");
+						throw forbidden("pi-roam-voice-enhanced: the voice room needs a person's sign-in");
 					if (!(await maySend(session, principal, ctx)))
-						throw forbidden("olly.voice: you may not send to this session's agent");
+						throw forbidden("pi-roam-voice-enhanced: you may not send to this session's agent");
 					const path = `${ROOM_PATH}/${session}/${conversation}`;
 					return (await signIns.urlToken({ signIn: signedIn.signIn, path }, ctx)) as { url: string };
 				},

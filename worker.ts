@@ -2,7 +2,7 @@
 // session's agent), and the prompt section it turns on. A person's switch lives with their page's hold of it (closing
 // the page, losing Send or the linger after it ends it), so a voice mode nobody listens to anymore stops shaping the
 // prompt. Kept in memory on purpose: a page that comes back sets it again. And the agents' tools over the Speech service
-// (`olly__voice__speech`), given through the speech service tools in effect (`SpeechToolsKind`): read it, and for an
+// (`pi_roam_voice_enhanced__speech`), given through the speech service tools in effect (`SpeechToolsKind`): read it, and for an
 // Admin of Global set its address or drop its token from a shell.
 
 import {
@@ -95,7 +95,7 @@ export const voiceExtension = defineExtension({
 });
 
 /** Where the speech service's id comes from, as the tools' descriptions say it. */
-const SPEECH_FROM = `\`speech\` from ${agentTool(Workspace.name, "things")}({ kind: "olly__voice__speech" }) (it lives in Global)`;
+const SPEECH_FROM = `\`speech\` from ${agentTool(Workspace.name, "things")}({ kind: "pi_roam_voice_enhanced__speech" }) (it lives in Global)`;
 
 /** The tools' namespace: the speech service kind's agent form, with its one line in every request. */
 export const SPEECH = {
@@ -115,7 +115,7 @@ const OWN_TOOLS = {
 	seed: "Speech service tools",
 };
 
-/** olly__voice__speech__read: where it runs, the address and whether a token is set. */
+/** pi_roam_voice_enhanced__speech__read: where it runs, the address and whether a token is set. */
 function readTool() {
 	return defineTool({
 		name: agentTool(SpeechKind.name, "read"),
@@ -148,7 +148,7 @@ function readTool() {
 	});
 }
 
-/** olly__voice__speech__configure: where it runs, and the address. */
+/** pi_roam_voice_enhanced__speech__configure: where it runs, and the address. */
 function configureTool() {
 	return defineTool({
 		name: agentTool(SpeechKind.name, "configure"),
@@ -167,7 +167,7 @@ function configureTool() {
 	});
 }
 
-/** olly__voice__speech__drop: a single-use address that takes the token from a shell. */
+/** pi_roam_voice_enhanced__speech__drop: a single-use address that takes the token from a shell. */
 function dropTool() {
 	return defineTool({
 		name: agentTool(SpeechKind.name, "drop"),

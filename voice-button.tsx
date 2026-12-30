@@ -467,7 +467,7 @@ function useVoiceEngine({
 		else wasOn.delete(mode);
 		void switchRun((ctx) => mode.set({ on: running, ...(language === undefined ? {} : { language }) }, ctx)).then(
 			(done) => {
-				if (done.kind === "failed") reportError("olly.voice: voice mode's switch", done.error);
+				if (done.kind === "failed") reportError("pi-roam-voice-enhanced: voice mode's switch", done.error);
 			},
 		);
 	}, [mode, running, language, switchRun]);

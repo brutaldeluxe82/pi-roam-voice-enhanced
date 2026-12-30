@@ -1,3 +1,11 @@
+## [0.2.3]
+
+### Changed
+
+- Renamed to `pi-roam-voice-enhanced` (npm `pi-roam-voice-enhanced`, GitHub
+  `brutaldeluxe82/pi-roam-voice-enhanced`): plugin names, routes, preference keys and cache folder are
+  `pi-roam-voice-enhanced`.
+
 ## [0.2.2]
 
 ### Added
@@ -7,8 +15,8 @@
 
 ### Changed
 
-- Forked from `badlogic/pi-roam-voice` as `olly.voice` (npm `olly-voice`), so it can live beside the original. Its
-  plugin names, routes, preference keys and cache folder are `olly.voice`; the speech server's executable is still
+- Forked from `badlogic/pi-roam-voice` (first as `olly.voice`, renamed `pi-roam-voice-enhanced` in 0.2.3), so it can
+  live beside the original. The speech server's executable is still
   fetched from the upstream `release` branch (pinned commit, length and sha256).
 
 ## [0.2.1]

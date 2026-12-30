@@ -34,10 +34,10 @@ import { SPEECH } from "../worker.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 /** The tools as they were named before they came from a set, each its switch. */
-const NAMES = ["configure", "drop", "read"].map((verb) => `olly__voice__speech__${verb}`);
+const NAMES = ["configure", "drop", "read"].map((verb) => `pi_roam_voice_enhanced__speech__${verb}`);
 
 /** The set's own tools. */
-const OWN = ["config", "make", "switch"].map((verb) => `olly__voice__tools__${verb}`);
+const OWN = ["config", "make", "switch"].map((verb) => `pi_roam_voice_enhanced__tools__${verb}`);
 
 let t: TestServer;
 let h: TestHarness;
@@ -82,7 +82,9 @@ async function script(code: string): Promise<Record<string, unknown>> {
 /** The plugin's tools the agents' scripts can call now. */
 async function toolsNow(): Promise<unknown> {
 	return (
-		await script('return { names: Object.keys(tools).filter((name) => name.startsWith("olly__voice__")).sort() };')
+		await script(
+			'return { names: Object.keys(tools).filter((name) => name.startsWith("pi_roam_voice_enhanced__")).sort() };',
+		)
 	).names;
 }
 
@@ -112,7 +114,7 @@ describe("the speech service tools", () => {
 			.sections()
 			.get("codemode")!
 			.split("\n")
-			.filter((line) => line.includes("olly__voice__"));
+			.filter((line) => line.includes("pi_roam_voice_enhanced__"));
 		assert.ok(
 			lines.some((line) => line.includes(SPEECH.description)),
 			lines.join("\n"),
@@ -142,7 +144,7 @@ describe("the speech service tools", () => {
 			const listed = await things.list.watch(ctx);
 			await listed.stop();
 			for (const { thing, kind } of listed.value.rows)
-				if (!kind.startsWith("olly.")) await here.hideThing!({ thing, shown: true }, ctx);
+				if (!kind.startsWith("pi-roam-voice-enhanced.")) await here.hideThing!({ thing, shown: true }, ctx);
 		});
 		await holds(0);
 		assert.deepEqual(await speechTools(), []);
@@ -157,6 +159,6 @@ describe("the speech service tools", () => {
 			context,
 		);
 		await holds(1);
-		assert.deepEqual(await speechTools(), ["olly__voice__speech__read"]);
+		assert.deepEqual(await speechTools(), ["pi_roam_voice_enhanced__speech__read"]);
 	});
 });

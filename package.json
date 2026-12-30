@@ -1,12 +1,12 @@
 {
-	"name": "olly-voice",
-	"version": "0.2.2",
+	"name": "pi-roam-voice-enhanced",
+	"version": "0.2.3",
 	"description": "Talk to a session's agent by voice: a microphone button in every session's composer streams your speech to a speech service, each finished utterance is sent as your message, and the agent's answers are read aloud sentence by sentence. Talking over an answer stops it; saying \"stop\" also stops the agent.",
 	"keywords": [
 		"pi-roam-plugin"
 	],
 	"license": "MIT",
-	"repository": "github:brutaldeluxe82/pi-roam-voice",
+	"repository": "github:brutaldeluxe82/pi-roam-voice-enhanced",
 	"type": "module",
 	"exports": {
 		"./contract": "./contract.ts"

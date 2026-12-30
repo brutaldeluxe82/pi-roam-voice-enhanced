@@ -46,7 +46,7 @@ export function playSample(voice: ResolvedVoice): void {
 		})
 		.catch((error: unknown) => {
 			if (playing === mine) stopSample();
-			reportError("olly.voice: a voice's sample", error);
+			reportError("pi-roam-voice-enhanced: a voice's sample", error);
 		});
 }
 

@@ -1,9 +1,9 @@
 // Voice mode's names, as data every facet imports:
 //
-// - the Speech service (`olly.voice.speech`): where pi-speech runs, this machine or another one's address and token,
+// - the Speech service (`pi-roam-voice-enhanced.speech`): where pi-speech runs, this machine or another one's address and token,
 //   one in Pi, seeded in Global so every session reaches it; the token is kept in Secrets and never leaves the server.
 //   Admins of Global (the owner) manage it.
-// - the speech service tools (`olly.voice.tools`): the set a place's agents get the tools over the speech service
+// - the speech service tools (`pi-roam-voice-enhanced.tools`): the set a place's agents get the tools over the speech service
 //   from. Voice mode itself never depends on it.
 // - `VoiceService` (on the server): the service's voices for every person, and a single-use address of a
 //   conversation's voice room for a person who may send to its agent.
@@ -164,7 +164,7 @@ export const SpeechId = str<SpeechId>({ min: 1, max: 100 });
 
 /**
  * The switches of the agents' tools over the speech service, in the order Settings shows them: each the last part of its
- * tool's name (`olly__voice__speech__read`).
+ * tool's name (`pi_roam_voice_enhanced__speech__read`).
  */
 export const SPEECH_SWITCHES = ["read", "configure", "drop"] as const;
 
