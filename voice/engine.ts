@@ -31,6 +31,8 @@
 
 import { type Watchable, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { Action, ConversationView } from "@earendil-works/pi-roam/v1/web";
+import { applyDictionary, CLEANUP_TIMEOUT_MS, type DictionaryEntry, validateCleanupOutput } from "../cleanup.ts";
+import { rememberTranscript } from "../last-transcript.ts";
 import { responses } from "./answers.ts";
 import { BargeInDetector, type BargeInPhase, Pcm16kResampler } from "./barge-in.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
@@ -111,6 +113,18 @@ export type VoiceChat = {
 
 /** The voice (an ID of the speech server's), the speed and the language. */
 export type VoiceSettings = { voice: string; speed: number; language?: string };
+
+/**
+ * The person's transcription cleanup, read fresh for each final utterance: the dictionary (always applied), whether the
+ * LLM cleanup is on, and the cleanup call (undefined: unavailable, send the dictionary-applied text).
+ */
+export type VoiceCleanup = {
+	readonly dictionary: readonly DictionaryEntry[];
+	readonly enabled: boolean;
+	readonly clean: ((text: string, signal: AbortSignal) => Promise<string>) | undefined;
+};
+
+const NO_CLEANUP: VoiceCleanup = { dictionary: [], enabled: false, clean: undefined };
 
 const targetSttSampleRate = 16000;
 /** The room's largest microphone frame: 16000 bytes of PCM16. */
@@ -205,6 +219,7 @@ export class VoiceEngine {
 
 	readonly #chat: () => VoiceChat | undefined;
 	readonly #settings: () => VoiceSettings;
+	readonly #cleanup: () => VoiceCleanup;
 	readonly #onChange: () => void;
 	readonly #room: VoiceRoom;
 	readonly #producer: () => boolean;
@@ -290,6 +305,10 @@ export class VoiceEngine {
 	#muted = false;
 	/** This person's pause before an utterance ends (seconds), sent to the room. */
 	#pause: number | undefined;
+	/** Finals waiting for cleanup and delivery, one after another, in the order spoken. */
+	#delivery: Promise<void> = Promise.resolve();
+	/** The cleanup call under way (aborted by a stop command, mute or voice mode ending). */
+	#cleanupAbort: AbortController | undefined;
 	readonly #playback = new SpeechPlayback({
 		log: (message) => this.#log(message),
 		setMicInputBlockedUntil: (time) => {
@@ -360,10 +379,12 @@ export class VoiceEngine {
 		producer: () => boolean,
 		muted = false,
 		sendLog?: (batch: LogBatch) => Promise<void>,
+		cleanup: () => VoiceCleanup = () => NO_CLEANUP,
 	) {
 		this.#room = room;
 		this.#chat = chat;
 		this.#settings = settings;
+		this.#cleanup = cleanup;
 		this.#onChange = onChange;
 		this.#producer = producer;
 		this.#muted = muted;
@@ -412,6 +433,7 @@ export class VoiceEngine {
 			this.#bargeInDetector.resetStreaming();
 			this.#forgetUtterances();
 			this.#userSpeaking = false;
+			this.#cancelCleanup("microphone muted");
 		}
 		this.#update();
 	}
@@ -482,6 +504,7 @@ export class VoiceEngine {
 		if (!this.#running) return;
 		this.#log("stop");
 		this.#running = false;
+		this.#cancelCleanup("voice mode off");
 		this.#transcripts.clear();
 		this.#release();
 		this.error = undefined;
@@ -547,6 +570,7 @@ export class VoiceEngine {
 	}
 
 	#release(): void {
+		this.#cancelCleanup("voice mode off");
 		clearTimeout(this.#reconnect);
 		clearTimeout(this.#heardTimer);
 		clearTimeout(this.#errorTimer);
@@ -832,6 +856,8 @@ export class VoiceEngine {
 		// "Stop" whose interim already stopped the agent is still a stop, not a message.
 		if (isStopCommand(text) && (stopped || this.#busy || this.#speaking())) {
 			this.#log("stop command: stopping");
+			// An earlier utterance still cleaning goes out as it was; stop still works on the raw words.
+			this.#cancelCleanup("stop command");
 			this.#muteCurrent("stop command");
 			void this.#chat()
 				?.stop()
@@ -846,9 +872,62 @@ export class VoiceEngine {
 		// What Pi was saying is superseded by a message for Pi (in chat mode, people talking with each other leave Pi
 		// be).
 		if (message.interrupts) this.#muteCurrent("new message");
+		const cleanup = this.#cleanup();
+		// The dictionary applies deterministically, whether or not the LLM cleanup runs or succeeds.
+		const prepared = applyDictionary(text, cleanup.dictionary);
+		const interrupts = message.interrupts && !stopped;
 		// Talking to Pi interrupts, as in a conversation: a busy run is stopped before the first such message (unless
 		// its words stopped it already), so it is answered now. Work handed to a doer subagent keeps going.
-		this.#transcripts.push(message.text, message.interrupts && !stopped);
+		// Utterances are cleaned and sent one after another, in the order spoken.
+		this.#delivery = this.#delivery
+			.then(() => this.#deliverPrepared(text, prepared, interrupts, cleanup))
+			.catch((error: unknown) => this.#log(`delivery failed: ${messageOf(error)}`));
+	}
+
+	/** Cleans `prepared` (when enabled), validates the answer and queues it; falls back to `prepared` on any failure. */
+	async #deliverPrepared(raw: string, prepared: string, interrupts: boolean, cleanup: VoiceCleanup): Promise<void> {
+		if (!this.#running) return;
+		let text = prepared;
+		if (cleanup.enabled && cleanup.clean !== undefined && prepared.trim() !== "") {
+			const controller = new AbortController();
+			this.#cleanupAbort = controller;
+			const timer = setTimeout(() => controller.abort(new Error("cleanup timeout")), CLEANUP_TIMEOUT_MS);
+			try {
+				const answered = await cleanup.clean(prepared, controller.signal);
+				const candidate = typeof answered === "string" ? answered.trim() : "";
+				if (candidate === "" || candidate === prepared) {
+					if (candidate === "" && prepared.trim() !== "")
+						this.#log("cleanup empty; sending the transcript as it was");
+				} else {
+					const verdict = validateCleanupOutput(prepared, candidate, cleanup.dictionary);
+					if (verdict.ok) text = candidate;
+					else this.#log(`cleanup rejected (${verdict.reason}); sending the transcript as it was`);
+				}
+			} catch (error) {
+				if (controller.signal.aborted) {
+					if (messageOf(controller.signal.reason) === "stop command") {
+						this.#log("transcript dropped (stop command)");
+						return;
+					}
+					this.#log(`cleanup aborted (${messageOf(error)}); sending the transcript as it was`);
+				} else this.#log(`cleanup failed (${messageOf(error)}); sending the transcript as it was`);
+			} finally {
+				clearTimeout(timer);
+				if (this.#cleanupAbort === controller) this.#cleanupAbort = undefined;
+			}
+		}
+		if (!this.#running) return;
+		if (text !== raw) this.#hear(text);
+		rememberTranscript(raw, text);
+		this.#transcripts.push(text, interrupts);
+	}
+
+	/** Aborts the cleanup call under way (it falls back to the text before cleanup); logs why. */
+	#cancelCleanup(reason: string): void {
+		const controller = this.#cleanupAbort;
+		if (controller === undefined || controller.signal.aborted) return;
+		this.#log(`cancelling cleanup (${reason})`);
+		controller.abort(new Error(reason));
 	}
 
 	#hear(text: string): void {

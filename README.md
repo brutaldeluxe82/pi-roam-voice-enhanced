@@ -18,6 +18,18 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
   (leaving and coming back, or turning voice mode off and on again, stays muted until you unmute).
 - **Your voice:** Your settings → Voice: the voice (a tap plays it), the language it speaks, the speed, and the pause before what you said is sent. These are your preferences:
   the same in every conversation and on every browser.
+- **Transcription cleanup and dictionary:** Your settings → Voice, under the same preferences:
+  - **Clean transcripts with a model** (on by default; it uses the conversation's model, or one you pick): each final transcript goes
+    through the session's own models before it is sent, removing filler words, fixing punctuation and spelling and
+    applying your dictionary, without answering or acting on what you said. The cleanup model is either **Same as the
+    conversation** or one chat model you pick (no extra API key). The **Cleanup instructions** are editable (the
+    default is OpenWhispr's cleanup prompt, adapted for Pi), with **Reset to default**.
+  - **Dictionary:** words and names spelled your way, with optional **Heard as** spellings (for example `Pi Roam`,
+    heard as `Pyrrh`). Terms and aliases are replaced deterministically (whole words, any case, Unicode-aware) whether
+    or not cleanup is on, and the terms also guide cleanup. After a transcript, **From your last transcript** offers
+    spelling corrections to add; each is added only when you confirm it.
+  - Cleanup is soft-fail: any error, timeout (4 s) or implausible answer (empty, repeated, runaway or leaked prompt)
+    sends the transcript as it was. Stop commands and talking over an answer work on the raw words.
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).
   The screen stays on while voice mode runs, where the browser can keep it on. If the browser holds the audio back
   (after a locked screen, or after you come back to a conversation whose voice mode was on), the line says so and the
@@ -127,6 +139,14 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
   to the Pi: it ends when that closes, however the Pi ended.
 - **The speech service is a thing in Global**, seeded (one in Pi), token in Secrets (as the game lab's speech service).
   Admins of Global (the owner) manage it; everyone may read its address and whether a token is set.
+- **Transcription cleanup runs on the session's worker** (`cleanup-worker.ts`, `VoiceCleanup`): a short-lived
+  background Durable task calls the session's harness models (the chosen model first, else the conversation's active
+  one) with the built prompt and no tools, high bounds on time and output; the page applies the dictionary first, then
+  validates the answer (`cleanup.ts`: leaked dictionary prompt, ungrounded dictionary runs, duplicated transcript,
+  empty answer to real speech, runaway length) and falls back to the pre-cleanup text on any failure. Cleanup settings
+  (`cleanup` and `dictionary` preferences) are per person; `VoiceModels` lists the chat models the Pi's providers offer
+  new sessions in Global, read as the server for any signed-in person. The last raw and delivered transcript stay in
+  the page's memory only, for dictionary suggestions (never sent anywhere).
 - **Who may use voice in a session:** whoever may send to its agent (Send on the session's agent thing, as
   `SessionAccess` answers it). The room's address is refused to anyone else, and an open room closes the moment Send
   is taken back.

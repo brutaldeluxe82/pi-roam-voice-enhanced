@@ -1,3 +1,27 @@
+## [0.3.0]
+
+### Added
+
+- **Transcription cleanup** (Your settings → Voice): each final transcript can go through an LLM cleanup before it
+  is sent — filler words, stutters and false starts removed, grammar, punctuation and spelling fixed, dictionary
+  applied — without answering or acting on its content. On by default (it uses the conversation's model). The default prompt is OpenWhispr's cleanup
+  prompt, adapted for Pi voice chat, editable and resettable to the default.
+- **Cleanup model selection**: run cleanup on the conversation's active model (**Same as the conversation**, the
+  default) or pick another chat model through the session's own models and providers; no new API keys. Persisted per
+  person as a preference.
+- **Custom dictionary** (Your settings → Voice): per-person entries with a canonical term and optional **Heard as**
+  aliases; add, edit and remove them. A deterministic whole-word, Unicode-aware replacement pass runs on every final
+  transcript (terms may be used without aliases, casing and aliases included; terms and aliases are replaced with the
+  term's spelling, longest first, Turkish İ/ı handled), whether or not cleanup is on. The dictionary terms are also
+  added to the cleanup prompt.
+- **Dictionary suggestions**: after a transcript, spelling corrections learned from its raw and delivered text are
+  offered for confirmation and saved with a `learned` source when added.
+- **Cleanup safety**: cleanup runs on the session's worker through the harness models with a 4 s timeout and bounded
+  output; stop commands and barge-in still work on the raw transcript. Any model error, timeout, empty, duplicated,
+  runaway or dictionary-prompt-leaking answer falls back to the transcript as it was.
+- English and German texts for the new settings; tests for the dictionary pass, entries, prompt building, validation,
+  soft-fail and suggestions.
+
 ## [0.2.3]
 
 ### Changed

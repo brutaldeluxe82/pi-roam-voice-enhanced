@@ -4,12 +4,17 @@
 
 import { Stack, Text } from "@earendil-works/elanor-react";
 import {
+	ActionRow,
 	CheckIcon,
 	ChoiceRow,
 	ErrorLine,
+	InputRow,
 	PickRow,
+	RowHeading,
 	RowList,
+	RowNote,
 	SheetFrame,
+	SwitchRow,
 	useAction,
 	useHeld,
 	useMessages,
@@ -17,8 +22,31 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
+import { useEffect, useState } from "react";
 import { languagesOf, PAUSES, resolved, SPEEDS } from "./choice.ts";
-import { ENGINE, PausePreference, type VoiceChoice, VoicePreference, VoiceService, type Voices } from "./contract.ts";
+import {
+	DEFAULT_CLEANUP_PROMPT,
+	formatAliases,
+	parseAliases,
+	suggestCorrections,
+	updateDictionaryEntry,
+	withDictionaryEntry,
+} from "./cleanup.ts";
+import {
+	type CleanupChoice,
+	type CleanupModelGroup,
+	CleanupPreference,
+	type DictionaryEntry,
+	DictionaryPreference,
+	ENGINE,
+	PausePreference,
+	type VoiceChoice,
+	VoiceModels,
+	VoicePreference,
+	VoiceService,
+	type Voices,
+} from "./contract.ts";
+import { lastTranscript } from "./last-transcript.ts";
 import { messages } from "./messages.ts";
 import { playSample, stopSample } from "./page-fetch.ts";
 import { useFailureText } from "./speech-failure.tsx";
@@ -48,6 +76,7 @@ export function VoiceSection() {
 			{why === undefined ? null : <ErrorLine text={why} />}
 			<Choices voices={voices} />
 			<Text>{t("howTo")}</Text>
+			<CleanupSettings />
 		</Stack>
 	);
 }
@@ -161,4 +190,318 @@ function speedOptions(speed: number): number[] {
 /** The pauses offered, with the stored one among them. */
 function pauseOptions(pause: number): number[] {
 	return [...new Set([...PAUSES, pause])].sort((a, b) => a - b);
+}
+
+/** The sheets of the cleanup settings. */
+const MODEL_SHEET = "pi-roam-voice-enhanced.cleanup-model";
+const PROMPT_SHEET = "pi-roam-voice-enhanced.cleanup-prompt";
+const ENTRY_SHEET = "pi-roam-voice-enhanced.dictionary-entry";
+
+/** Nothing of the models remote's state is shown (its list is a method). */
+const NO_MODELS_READ = [] as const;
+
+/**
+ * Transcription cleanup and the custom dictionary: whether each final transcript goes through a model (the
+ * conversation's own by default, or one picked here), the prompt it runs with (editable; resettable to OpenWhispr's
+ * adapted default), and the person's words (term + heard-as aliases) with suggestions learned from the last
+ * transcript, each added only once confirmed.
+ */
+function CleanupSettings() {
+	const { t } = useMessages(messages);
+	const sheet = useSheet();
+	const action = useAction();
+	const [cleanup, setCleanup] = usePreference(CleanupPreference);
+	const [dictionary, setDictionary] = usePreference(DictionaryPreference);
+	const modelsHold = useHeld(VoiceModels, NO_PARAMS, NO_MODELS_READ);
+	const modelsHeld = modelsHold.kind === "ready" ? modelsHold.held : undefined;
+	const listAction = useAction(modelsHeld);
+	const [models, setModels] = useState<CleanupModelGroup[] | undefined>(undefined);
+	const [loadError, setLoadError] = useState<string | undefined>(undefined);
+	const [loaded, setLoaded] = useState(false);
+	const [promptDraft, setPromptDraft] = useState("");
+	const [editing, setEditing] = useState<
+		{ readonly at: number | undefined; readonly term: string; readonly aliases: string } | undefined
+	>(undefined);
+
+	useEffect(() => {
+		if (modelsHeld === undefined || loaded) return;
+		setLoaded(true);
+		void listAction
+			.run((ctx) => modelsHeld.plain.list({}, ctx))
+			.then((result) => {
+				if (result.kind === "done") setModels(result.value);
+				else if (result.kind === "failed") setLoadError(result.error);
+			});
+	}, [modelsHeld, loaded, listAction]);
+
+	const saveCleanup = (next: CleanupChoice) => {
+		void action.overlap((ctx) => setCleanup(next, ctx));
+	};
+	const saveDictionary = (next: readonly DictionaryEntry[]) => {
+		void action.overlap((ctx) => setDictionary([...next], ctx));
+	};
+	const modelValue =
+		cleanup.model === null
+			? t("cleanupSameModel")
+			: (() => {
+					const group = models?.find((one) => one.provider === cleanup.model?.provider);
+					const model = group?.models.find((one) => one.model === cleanup.model?.model);
+					return model === undefined
+						? `${cleanup.model.provider}/${cleanup.model.model}`
+						: `${group?.providerName ?? cleanup.model.provider} · ${model.name}`;
+				})();
+	const last = lastTranscript();
+	const suggestions = last === undefined ? [] : suggestCorrections(last.raw, last.final, dictionary);
+	return (
+		<Stack data-cleanup-settings="" gap="medium">
+			<Text>{t("cleanupHint")}</Text>
+			<RowList data={{ "data-cleanup-rows": "" }}>
+				<SwitchRow
+					checked={cleanup.enabled}
+					data={{ "data-cleanup-enabled": cleanup.enabled ? "on" : "off" }}
+					description={t("cleanupEnabledHint")}
+					disabled={action.pending}
+					label={t("cleanupEnabled")}
+					onChange={(enabled) => saveCleanup({ ...cleanup, enabled })}
+				/>
+				<ValueRow
+					data={{
+						"data-cleanup-model":
+							cleanup.model === null ? "same" : `${cleanup.model.provider}/${cleanup.model.model}`,
+					}}
+					description={t("cleanupModelHint")}
+					label={t("cleanupModel")}
+					onChoose={() => sheet.open(MODEL_SHEET)}
+					value={modelValue}
+				/>
+				<ValueRow
+					data={{ "data-cleanup-prompt": "" }}
+					description={t("cleanupPromptHint")}
+					label={t("cleanupPrompt")}
+					onChoose={() => {
+						setPromptDraft(cleanup.prompt);
+						sheet.open(PROMPT_SHEET);
+					}}
+					value={cleanup.prompt === DEFAULT_CLEANUP_PROMPT ? t("cleanupDefault") : t("cleanupCustom")}
+				/>
+			</RowList>
+			<ErrorLine text={action.error ?? loadError} />
+			<RowHeading>{t("dictionaryTitle")}</RowHeading>
+			<RowNote>{t("dictionaryHint")}</RowNote>
+			<RowList data={{ "data-dictionary-rows": "" }}>
+				{dictionary.length === 0 ? (
+					<RowNote data={{ "data-dictionary-empty": "" }}>{t("dictionaryEmpty")}</RowNote>
+				) : (
+					dictionary.map((entry, at) => (
+						<ValueRow
+							data={{ "data-dictionary-entry": entry.term }}
+							key={`${entry.term}#${at}`}
+							label={entry.term}
+							onChoose={() => {
+								setEditing({ at, term: entry.term, aliases: formatAliases(entry) });
+								sheet.open(ENTRY_SHEET);
+							}}
+							value={
+								entry.aliases !== undefined && entry.aliases.length > 0
+									? entry.aliases.join(", ")
+									: t("dictionaryNoAliases")
+							}
+						/>
+					))
+				)}
+				<ActionRow
+					data={{ "data-dictionary-add": "" }}
+					label={t("dictionaryAdd")}
+					onChoose={() => {
+						setEditing({ at: undefined, term: "", aliases: "" });
+						sheet.open(ENTRY_SHEET);
+					}}
+				/>
+			</RowList>
+			{suggestions.length === 0 ? null : (
+				<>
+					<RowHeading>{t("dictionaryLearnTitle")}</RowHeading>
+					<RowNote>{t("dictionaryLearnHint")}</RowNote>
+					<RowList data={{ "data-dictionary-suggestions": "" }}>
+						{suggestions.map((one) => (
+							<ActionRow
+								data={{ "data-dictionary-suggestion": `${one.corrected}<-${one.heard}` }}
+								key={`${one.corrected}#${one.heard}`}
+								label={t("dictionaryLearn", one.corrected, one.heard)}
+								onChoose={() =>
+									saveDictionary(
+										withDictionaryEntry(dictionary, {
+											term: one.corrected,
+											aliases: [one.heard],
+											source: "learned",
+										}),
+									)
+								}
+							/>
+						))}
+					</RowList>
+				</>
+			)}
+			{sheet.isOpen(MODEL_SHEET) ? (
+				<SheetFrame onClose={sheet.close} title={t("cleanupModel")}>
+					<RowList>
+						<ChoiceRow
+							current={cleanup.model === null}
+							data={{ "data-cleanup-model-row": "same" }}
+							end={cleanup.model === null ? <CheckIcon /> : null}
+							Icon={undefined}
+							name={t("cleanupSameModel")}
+							onChoose={() => {
+								saveCleanup({ ...cleanup, model: null });
+								sheet.close();
+							}}
+						/>
+					</RowList>
+					{models === undefined ? (
+						<RowNote>{t("cleanupModelsLoading")}</RowNote>
+					) : models.length === 0 ? (
+						<RowNote>{t("cleanupModelsNone")}</RowNote>
+					) : (
+						models.map((group) => (
+							<div key={group.provider}>
+								<RowHeading>{group.providerName}</RowHeading>
+								<RowList>
+									{group.models.map((one) => {
+										const current =
+											cleanup.model !== null &&
+											cleanup.model.provider === group.provider &&
+											cleanup.model.model === one.model;
+										return (
+											<ChoiceRow
+												current={current}
+												data={{ "data-cleanup-model-row": `${group.provider}/${one.model}` }}
+												end={current ? <CheckIcon /> : null}
+												Icon={undefined}
+												key={one.model}
+												name={one.name}
+												onChoose={() => {
+													saveCleanup({
+														...cleanup,
+														model: { provider: group.provider, model: one.model },
+													});
+													sheet.close();
+												}}
+											/>
+										);
+									})}
+								</RowList>
+							</div>
+						))
+					)}
+				</SheetFrame>
+			) : null}
+			{sheet.isOpen(PROMPT_SHEET) ? (
+				<SheetFrame onClose={sheet.close} title={t("cleanupPrompt")}>
+					<Text>{t("cleanupPromptHint")}</Text>
+					<textarea
+						aria-label={t("cleanupPrompt")}
+						data-cleanup-prompt-editor=""
+						onChange={(event) => setPromptDraft(event.target.value)}
+						rows={16}
+						style={{
+							width: "100%",
+							boxSizing: "border-box",
+							fontFamily: "inherit",
+							fontSize: "0.9em",
+							lineHeight: 1.45,
+							padding: "0.6em",
+							resize: "vertical",
+						}}
+						value={promptDraft}
+					/>
+					<RowList>
+						<ActionRow
+							data={{ "data-cleanup-prompt-save": "" }}
+							label={t("save")}
+							onChoose={() => {
+								const next = promptDraft.trim() === "" ? DEFAULT_CLEANUP_PROMPT : promptDraft.trim();
+								saveCleanup({ ...cleanup, prompt: next });
+								sheet.close();
+							}}
+						/>
+						<ActionRow
+							data={{ "data-cleanup-prompt-reset": "" }}
+							disabled={cleanup.prompt === DEFAULT_CLEANUP_PROMPT}
+							label={t("cleanupPromptReset")}
+							onChoose={() => {
+								setPromptDraft(DEFAULT_CLEANUP_PROMPT);
+								saveCleanup({ ...cleanup, prompt: DEFAULT_CLEANUP_PROMPT });
+								sheet.close();
+							}}
+						/>
+					</RowList>
+				</SheetFrame>
+			) : null}
+			{sheet.isOpen(ENTRY_SHEET) && editing !== undefined ? (
+				<SheetFrame
+					onClose={() => {
+						sheet.close();
+						setEditing(undefined);
+					}}
+					title={editing.at === undefined ? t("dictionaryAdd") : t("dictionaryEdit")}
+				>
+					<RowList>
+						<InputRow
+							data={{ "data-dictionary-term": "" }}
+							label={t("dictionaryTerm")}
+							onChange={(term) => setEditing({ ...editing, term })}
+							placeholder={t("dictionaryTermPlaceholder")}
+							value={editing.term}
+						/>
+						<InputRow
+							data={{ "data-dictionary-aliases": "" }}
+							description={t("dictionaryAliasesHint")}
+							label={t("dictionaryAliases")}
+							onChange={(aliases) => setEditing({ ...editing, aliases })}
+							placeholder={t("dictionaryAliasesPlaceholder")}
+							value={editing.aliases}
+						/>
+					</RowList>
+					<RowList>
+						<ActionRow
+							data={{ "data-dictionary-save": "" }}
+							disabled={editing.term.trim() === ""}
+							label={t("save")}
+							onChoose={() => {
+								const term = editing.term.trim();
+								if (term === "") return;
+								const aliases = parseAliases(editing.aliases);
+								const entry: DictionaryEntry = { term, ...(aliases.length > 0 ? { aliases } : {}) };
+								if (editing.at === undefined) {
+									saveDictionary(withDictionaryEntry(dictionary, { ...entry, source: "manual" }));
+								} else {
+									const existing = dictionary[editing.at];
+									saveDictionary(
+										updateDictionaryEntry(dictionary, editing.at, {
+											...entry,
+											source: existing?.source ?? "manual",
+										}),
+									);
+								}
+								sheet.close();
+								setEditing(undefined);
+							}}
+						/>
+						{editing.at === undefined ? null : (
+							<ActionRow
+								danger
+								data={{ "data-dictionary-remove": "" }}
+								label={t("dictionaryRemove")}
+								onChoose={() => {
+									saveDictionary(updateDictionaryEntry(dictionary, editing.at ?? -1, undefined));
+									sheet.close();
+									setEditing(undefined);
+								}}
+							/>
+						)}
+					</RowList>
+				</SheetFrame>
+			) : null}
+		</Stack>
+	);
 }

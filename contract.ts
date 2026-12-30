@@ -35,6 +35,7 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { DEFAULT_CLEANUP_CHOICE, DICTIONARY_MAX_ENTRIES } from "./cleanup.ts";
 import { messages } from "./messages.ts";
 import { voicePlugin } from "./plugin.ts";
 
@@ -250,6 +251,95 @@ export const PausePreference = voicePlugin.preference<number>("pause", {
 	version: 1,
 	schema: num({ min: MIN_PAUSE, max: MAX_PAUSE }),
 	default: DEFAULT_PAUSE,
+});
+
+/**
+ * One custom dictionary entry: the term's canonical spelling, the "heard as" spellings the recognizer may produce
+ * (optional), and where it came from (manual by default; learned from a confirmed suggestion).
+ */
+export const DictionaryEntry = obj({
+	term: str({ min: 1, max: 120 }),
+	aliases: opt(arr(str({ min: 1, max: 120 }), { max: 50 })),
+	source: opt(oneOf("manual", "learned")),
+});
+export type DictionaryEntry = Static<typeof DictionaryEntry>;
+
+/** The person's custom dictionary, applied deterministically before cleanup and sent with cleanup's prompt. */
+export const DictionaryPreference = voicePlugin.preference<DictionaryEntry[]>("dictionary", {
+	version: 1,
+	schema: arr(DictionaryEntry, { max: DICTIONARY_MAX_ENTRIES }),
+	default: [],
+});
+
+/** A cleanup model: a model provider's id (its thing's id) and a model's id there. */
+export const CleanupModel = obj({ provider: str({ min: 1, max: 200 }), model: str({ min: 1, max: 200 }) });
+export type CleanupModel = Static<typeof CleanupModel>;
+
+/** The person's cleanup settings: whether it runs, the model (null: the conversation's), and the system prompt. */
+export const CleanupChoice = obj({
+	enabled: bool(),
+	model: union([CleanupModel, nul()]),
+	prompt: str({ min: 1, max: 16000 }),
+});
+export type CleanupChoice = Static<typeof CleanupChoice>;
+
+/** The person's transcription cleanup: on by default, the conversation's model, the default prompt. */
+export const CleanupPreference = voicePlugin.preference<CleanupChoice>("cleanup", {
+	version: 1,
+	schema: CleanupChoice,
+	default: DEFAULT_CLEANUP_CHOICE,
+});
+
+/** One model provider's chat models, as the person's settings pick a cleanup model from. */
+export const CleanupModelGroup = obj({
+	provider: str(),
+	name: str(),
+	providerName: str(),
+	models: arr(obj({ model: str(), name: str() })),
+});
+export type CleanupModelGroup = Static<typeof CleanupModelGroup>;
+
+/**
+ * The models offered for cleanup, served on the server for any signed-in person: every chat model the model providers
+ * offer new sessions in Global (the Pi's providers), without credentials.
+ */
+export const VoiceModels = voicePlugin.remote("models", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: {},
+	methods: { list: method(obj({}), arr(CleanupModelGroup)) },
+});
+
+/** What `VoiceCleanup.clean` takes: the transcript after the dictionary pass, the prompt and dictionary, and the model. */
+export const CleanupArgs = obj({
+	text: str({ min: 1, max: 20000 }),
+	prompt: str({ min: 1, max: 16000 }),
+	model: union([CleanupModel, nul()]),
+	dictionary: arr(DictionaryEntry, { max: DICTIONARY_MAX_ENTRIES }),
+	agentName: opt(str({ max: 100 })),
+	language: opt(Language),
+});
+export type CleanupArgs = Static<typeof CleanupArgs>;
+
+/** What `VoiceCleanup.clean` answers: the text to send (cleaned, or the input unchanged on any failure). */
+export const CleanupAnswer = obj({ text: str(), cleaned: bool() });
+export type CleanupAnswer = Static<typeof CleanupAnswer>;
+
+/**
+ * Cleanup on a conversation's session worker, called by the page for each final transcript (Send: whoever may send to
+ * the session's agent). The worker runs the session's models (the conversation's active one by default, or the chosen
+ * one), validates the answer and falls back to the input on any error, invalid output or timeout.
+ */
+export const VoiceCleanup = voicePlugin.remote("cleanup", {
+	version: 1,
+	params: { session: SessionId, conversation: ConversationKey },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	state: {},
+	methods: { clean: method(CleanupArgs, CleanupAnswer) },
+	ticks: { send: { gives: ["clean"] } },
 });
 
 /** `WS <ROOM_PATH>/<session>/<conversation>`: the person's voice room of a conversation (a single-use address). */

@@ -26,6 +26,7 @@ import {
 	switchedTools,
 	switchesTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { CleanupTask, serveCleanup } from "./cleanup-worker.ts";
 import {
 	OwnProgress,
 	SPEECH_SWITCHES,
@@ -88,10 +89,11 @@ export function voiceSection(conversation: string): string | undefined {
 	return voicePrompt(languages.at(-1));
 }
 
-/** The always-installed extension giving every conversation the `voice` section. */
+/** The always-installed extension giving every conversation the `voice` section (and cleanup's task). */
 export const voiceExtension = defineExtension({
 	name: voicePlugin.id("voice"),
 	sections: [section("voice", ({ conversationId }) => voiceSection(String(conversationId)))],
+	tasks: [CleanupTask],
 });
 
 /** Where the speech service's id comes from, as the tools' descriptions say it. */
@@ -192,6 +194,7 @@ export default defineFacet((host, self) => {
 	self.contribute(HarnessPlugins, [voiceExtension]);
 	switchedTools(self, SpeechToolsKind, [readTool(), configureTool(), dropTool()], SPEECH);
 	switchesTools(self, SpeechToolsKind, OWN_TOOLS);
+	serveCleanup(host);
 	host.serve(
 		VoiceMode,
 		({ conversation }, principal, _admitted, self) => {

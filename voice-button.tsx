@@ -30,7 +30,18 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { resolved } from "./choice.ts";
-import { PausePreference, VoiceMode, VoicePreference, VoiceService, type Voices } from "./contract.ts";
+import {
+	type CleanupChoice,
+	CleanupPreference,
+	type DictionaryEntry,
+	DictionaryPreference,
+	PausePreference,
+	VoiceCleanup,
+	VoiceMode,
+	VoicePreference,
+	VoiceService,
+	type Voices,
+} from "./contract.ts";
 import { MicIcon, MicOffIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
@@ -183,6 +194,8 @@ function VoiceControl({
 	const service = useHeld(VoiceService, NO_PARAMS, SERVICE_READ);
 	const feedHold = useHeld(AgentConversation, params, NO_READ);
 	const modeHold = useHeld(VoiceMode, params, NO_READ);
+	const cleanupHold = useHeld(VoiceCleanup, params, NO_READ);
+	const cleanupHeld = cleanupHold.kind === "ready" ? cleanupHold.held : undefined;
 	const serviceHeld = service.kind === "ready" ? service.held : undefined;
 	const feed = feedHold.kind === "ready" ? feedHold.held : undefined;
 	const mode = modeHold.kind === "ready" ? modeHold.held.can.send : undefined;
@@ -192,8 +205,22 @@ function VoiceControl({
 	const sheet = useSheet();
 	const [choice] = usePreference(VoicePreference);
 	const [pause] = usePreference(PausePreference);
+	const [cleanupChoice] = usePreference(CleanupPreference);
+	const [dictionary] = usePreference(DictionaryPreference);
 	const voices = serviceHeld?.data.voices ?? null;
-	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choice, mode, ready });
+	const engine = useVoiceEngine({
+		session,
+		conversation,
+		feed,
+		serviceHeld,
+		voices,
+		choice,
+		mode,
+		cleanupHold: cleanupHeld,
+		cleanupChoice,
+		dictionary,
+		ready,
+	});
 	const key = `${session}#${conversation}`;
 
 	// The person's pause reaches the room (again after each welcome: the engine keeps it).
@@ -364,6 +391,9 @@ type EngineInputs = {
 	readonly voices: Voices | null;
 	readonly choice: Parameters<typeof resolved>[1];
 	readonly mode: Held<typeof VoiceMode>["can"]["send"];
+	readonly cleanupHold: Held<typeof VoiceCleanup> | undefined;
+	readonly cleanupChoice: CleanupChoice;
+	readonly dictionary: readonly DictionaryEntry[];
 	/** The speech server can be used. */
 	readonly ready: boolean;
 };
@@ -381,6 +411,9 @@ function useVoiceEngine({
 	voices,
 	choice,
 	mode,
+	cleanupHold,
+	cleanupChoice,
+	dictionary,
 	ready,
 }: EngineInputs): VoiceEngine {
 	const [, changed] = useReducer((count: number) => count + 1, 0);
@@ -389,10 +422,37 @@ function useVoiceEngine({
 	const { overlap: run } = useAction(feed);
 	const { overlap: ask } = useAction(serviceHeld);
 	const { overlap: switchRun } = useAction(mode);
+	const { overlap: cleanRun } = useAction(cleanupHold);
 	// What the engine reads when it acts (after the commit): the latest of each.
-	const now = useRef({ feed, serviceHeld, voices, choice, run, ask, mode, switchRun });
+	const now = useRef({
+		feed,
+		serviceHeld,
+		voices,
+		choice,
+		run,
+		ask,
+		mode,
+		switchRun,
+		cleanupHold,
+		cleanupChoice,
+		dictionary,
+		cleanRun,
+	});
 	useLayoutEffect(() => {
-		now.current = { feed, serviceHeld, voices, choice, run, ask, mode, switchRun };
+		now.current = {
+			feed,
+			serviceHeld,
+			voices,
+			choice,
+			run,
+			ask,
+			mode,
+			switchRun,
+			cleanupHold,
+			cleanupChoice,
+			dictionary,
+			cleanRun,
+		};
 	});
 	const engine = useMemo(
 		() =>
@@ -416,6 +476,40 @@ function useVoiceEngine({
 				() => true,
 				muted.has(`${session}#${conversation}`),
 				sendLog,
+				() => {
+					const chosen = now.current.cleanupChoice;
+					const words = now.current.dictionary;
+					const held = now.current.cleanupHold;
+					const clean = held?.can.send?.clean;
+					const language = resolved(now.current.voices, now.current.choice).language;
+					return {
+						dictionary: words,
+						enabled: chosen.enabled,
+						clean:
+							clean === undefined
+								? undefined
+								: async (text, signal) => {
+										const answer = await withAbort(
+											callValue(now.current.cleanRun, (ctx) =>
+												clean(
+													{
+														text,
+														prompt: chosen.prompt,
+														model: chosen.model,
+														dictionary: [...words],
+														agentName: "Pi",
+														...(language === undefined ? {} : { language }),
+													},
+													ctx,
+												),
+											),
+											signal,
+										);
+										if (!answer.cleaned) throw new Error("cleanup fell back");
+										return answer.text;
+									},
+					};
+				},
 			),
 		[session, conversation],
 	);
@@ -507,4 +601,23 @@ async function callValue<T>(run: Action["overlap"], call: (ctx: Context) => Prom
 	const result = await run(call);
 	if (result.kind === "failed") throw new Error(result.error);
 	return result.value;
+}
+
+/** `promise`, rejected at once when `signal` aborts (the engine's cleanup timeout or a stop command). */
+function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+	if (signal.aborted) return Promise.reject(signal.reason ?? new Error("aborted"));
+	return new Promise<T>((resolve, reject) => {
+		const abort = () => reject(signal.reason ?? new Error("aborted"));
+		signal.addEventListener("abort", abort, { once: true });
+		promise.then(
+			(value) => {
+				signal.removeEventListener("abort", abort);
+				resolve(value);
+			},
+			(error: unknown) => {
+				signal.removeEventListener("abort", abort);
+				reject(error);
+			},
+		);
+	});
 }
