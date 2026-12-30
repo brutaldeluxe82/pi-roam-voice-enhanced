@@ -496,6 +496,7 @@ function useVoiceEngine({
 														text,
 														prompt: chosen.prompt,
 														model: chosen.model,
+														thinking: chosen.thinking,
 														dictionary: [...words],
 														agentName: "Pi",
 														...(language === undefined ? {} : { language }),

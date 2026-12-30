@@ -141,6 +141,20 @@ export const messages = voicePlugin.messages({
 		cleanupSameModel: "Same as the conversation",
 		cleanupModelsLoading: "Loading models…",
 		cleanupModelsNone: "No chat models available.",
+		cleanupThinking: "Thinking level",
+		cleanupThinkingHint:
+			"How hard the cleanup model thinks before answering. Off by default; models without thinking run at off. A level the model lacks runs at the nearest it has.",
+		cleanupThinkingUnsupported: "This model doesn't support thinking; cleanup runs at off.",
+		thinkingLevel: (level: string) =>
+			({
+				off: "Off",
+				minimal: "Minimal",
+				low: "Low",
+				medium: "Medium",
+				high: "High",
+				xhigh: "Extra high",
+				max: "Max",
+			})[level] ?? level,
 		cleanupPrompt: "Cleanup instructions",
 		cleanupPromptHint:
 			"The system prompt for cleanup. {{agentName}} becomes the agent's name. An empty prompt uses the default.",
@@ -160,9 +174,18 @@ export const messages = voicePlugin.messages({
 		dictionaryAliasesPlaceholder: "Pyrrh",
 		dictionaryNoAliases: "—",
 		dictionaryRemove: "Remove",
+		dictionaryWordTooLong: (max: number) => `Words and spellings can be at most ${max} characters.`,
+		dictionaryImport: "Import words",
+		dictionaryImportHint:
+			"Paste words separated by commas or one per line, as OpenWhispr's import does. Up to 5,000 words of 100 characters.",
+		dictionaryImportPlaceholder: "Pyrrh, Kubernetes\nPi Roam",
+		dictionaryImportReady: (count: number) => `${count} new word${count === 1 ? "" : "s"} ready.`,
+		dictionaryImportIgnored: (count: number) =>
+			`${count} skipped (already present, duplicated, too long, unreadable or over the limit).`,
 		dictionaryLearnTitle: "From your last transcript",
 		dictionaryLearnHint: "These spellings changed in your last dictation. Add one to your dictionary?",
 		dictionaryLearn: (corrected: string, heard: string) => `Add “${corrected}” (heard as “${heard}”)`,
+		dictionaryUndoLearn: (term: string) => `Undo adding “${term}”`,
 		// The speech service tools' Settings (`switchesPage`).
 		toolsTitle: "Speech service tools",
 		toolsNote: "Agents help set up the speech service. Talking to agents by voice doesn't need this.",
@@ -315,6 +338,20 @@ export const messages = voicePlugin.messages({
 		cleanupSameModel: "Wie im Gespräch",
 		cleanupModelsLoading: "Lade Modelle…",
 		cleanupModelsNone: "Keine Chat-Modelle verfügbar.",
+		cleanupThinking: "Denkstufe",
+		cleanupThinkingHint:
+			"Wie gründlich das Bereinigungsmodell nachdenkt, bevor es antwortet. Standard ist Aus; Modelle ohne Denken laufen auf Aus. Eine Stufe, die das Modell nicht hat, läuft auf der nächstliegenden.",
+		cleanupThinkingUnsupported: "Dieses Modell unterstützt kein Denken; die Bereinigung läuft auf Aus.",
+		thinkingLevel: (level: string) =>
+			({
+				off: "Aus",
+				minimal: "Minimal",
+				low: "Niedrig",
+				medium: "Mittel",
+				high: "Hoch",
+				xhigh: "Sehr hoch",
+				max: "Maximal",
+			})[level] ?? level,
 		cleanupPrompt: "Bereinigungsanweisung",
 		cleanupPromptHint:
 			"Der Systemprompt für die Bereinigung. {{agentName}} wird zum Namen des Agenten. Ein leerer Prompt nutzt den Standard.",
@@ -334,10 +371,20 @@ export const messages = voicePlugin.messages({
 		dictionaryAliasesPlaceholder: "Pyrrh",
 		dictionaryNoAliases: "—",
 		dictionaryRemove: "Entfernen",
+		dictionaryWordTooLong: (max: number) => `Wörter und Schreibweisen dürfen höchstens ${max} Zeichen lang sein.`,
+		dictionaryImport: "Wörter importieren",
+		dictionaryImportHint:
+			"Füge Wörter kommagetrennt oder eines pro Zeile ein, wie beim Import von OpenWhispr. Bis zu 5000 Wörter mit je 100 Zeichen.",
+		dictionaryImportPlaceholder: "Pyrrh, Kubernetes\nPi Roam",
+		dictionaryImportReady: (count: number) =>
+			`${count} neue${count === 1 ? "s" : ""} Wort${count === 1 ? "" : "e"} bereit.`,
+		dictionaryImportIgnored: (count: number) =>
+			`${count} übersprungen (schon vorhanden, doppelt, zu lang, unlesbar oder über dem Limit).`,
 		dictionaryLearnTitle: "Aus deinem letzten Transkript",
 		dictionaryLearnHint:
 			"Diese Schreibweisen wurden in deinem letzten Diktat geändert. Eines ins Wörterbuch aufnehmen?",
 		dictionaryLearn: (corrected: string, heard: string) => `„${corrected}“ aufnehmen (gehört als „${heard}“)`,
+		dictionaryUndoLearn: (term: string) => `Aufnahme von „${term}“ rückgängig machen`,
 		toolsTitle: "Sprachdienst-Werkzeuge",
 		toolsNote: "Agenten helfen, den Sprachdienst einzurichten. Zum Sprechen mit Agenten braucht es das nicht.",
 		toolsHidden:

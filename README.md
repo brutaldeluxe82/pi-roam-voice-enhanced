@@ -22,12 +22,24 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
   - **Clean transcripts with a model** (on by default; it uses the conversation's model, or one you pick): each final transcript goes
     through the session's own models before it is sent, removing filler words, fixing punctuation and spelling and
     applying your dictionary, without answering or acting on what you said. The cleanup model is either **Same as the
-    conversation** or one chat model you pick (no extra API key). The **Cleanup instructions** are editable (the
-    default is OpenWhispr's cleanup prompt, adapted for Pi), with **Reset to default**.
-  - **Dictionary:** words and names spelled your way, with optional **Heard as** spellings (for example `Pi Roam`,
-    heard as `Pyrrh`). Terms and aliases are replaced deterministically (whole words, any case, Unicode-aware) whether
-    or not cleanup is on, and the terms also guide cleanup. After a transcript, **From your last transcript** offers
-    spelling corrections to add; each is added only when you confirm it.
+    conversation** or one chat model you pick (no extra API key). **Thinking level** chooses Pi Roam's reasoning level
+    for that model (`off` by default, then `minimal`, `low`, `medium`, `high`, `xhigh`, `max`); models that don't reason
+    hide the picker and run at `off`, and a level a model lacks runs at the nearest one it offers. The **Cleanup
+    instructions** are editable (the default is OpenWhispr's cleanup prompt, adapted for Pi), with **Reset to default**.
+  - **Dictionary:** OpenWhispr's custom dictionary, for Pi voice: written words and short phrases spelled your way, with
+    optional **Heard as** spellings (for example `Pi Roam`, heard as `Pyrrh`). Terms and aliases are replaced
+    deterministically whether or not cleanup is on, using OpenWhispr's snippet matching semantics: whole words only
+    (boundaries are start/end, whitespace, punctuation or symbols, so `Pi Roam's` keeps its `'s` while `Pi Roams` is not
+    matched), case-insensitive with Turkish `İ/ı` folded, NFC-normalized, multi-word keys as written, longest key first,
+    canonical terms winning over another entry's alias. Terms are sent to cleanup exactly as OpenWhispr does
+    (`Custom Dictionary (use these exact spellings when they appear in the text): …`); aliases are not, since they are
+    deterministic triggers (OpenWhispr's snippet triggers are not in the LLM dictionary list either). Limits match
+    OpenWhispr's: words up to 100 characters, up to 5,000 words, comma/newline **Import words** paste, and bulk import
+    checks its words the same way. **From your last transcript** uses OpenWhispr's correction-learner rules (edited
+    region, word-level LCS substitutions, at most half the words changed, at least 3 characters, not a common word, edit
+    distance ≤ 0.65, not already in the dictionary); an added suggestion can be undone right there. Pi voice has no
+    target-app text field to watch, so suggestions wait for confirmation instead of being added automatically, and each
+    also records the heard spelling as an alias.
   - Cleanup is soft-fail: any error, timeout (4 s) or implausible answer (empty, repeated, runaway or leaked prompt)
     sends the transcript as it was. Stop commands and talking over an answer work on the raw words.
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).
@@ -141,12 +153,18 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
   Admins of Global (the owner) manage it; everyone may read its address and whether a token is set.
 - **Transcription cleanup runs on the session's worker** (`cleanup-worker.ts`, `VoiceCleanup`): a short-lived
   background Durable task calls the session's harness models (the chosen model first, else the conversation's active
-  one) with the built prompt and no tools, high bounds on time and output; the page applies the dictionary first, then
-  validates the answer (`cleanup.ts`: leaked dictionary prompt, ungrounded dictionary runs, duplicated transcript,
-  empty answer to real speech, runaway length) and falls back to the pre-cleanup text on any failure. Cleanup settings
-  (`cleanup` and `dictionary` preferences) are per person; `VoiceModels` lists the chat models the Pi's providers offer
-  new sessions in Global, read as the server for any signed-in person. The last raw and delivered transcript stay in
-  the page's memory only, for dictionary suggestions (never sent anywhere).
+  one) with the built prompt, the chosen thinking level clamped to the model's supported levels (`models.completeSimple`
+  takes `reasoning` without `off`, so `off` omits it), and no tools, with high bounds on time and output; the page
+  applies the dictionary first, then validates the answer (`cleanup.ts`: leaked dictionary prompt including
+  OpenWhispr's dictionary-run/alignment check, duplicated transcript, empty answer to real speech, runaway length) and
+  falls back to the pre-cleanup text on any failure. Cleanup settings (`cleanup` v2 with a v1→v2 migration adding
+  `thinking: "off"`, and `dictionary` v2 with a v1→v2 migration adopting OpenWhispr's limits) are per person;
+  `VoiceModels` lists the chat models the Pi's providers offer new sessions in Global with their reasoning support and
+  thinking levels, read as the server for any signed-in person. The last raw and delivered transcript stay in the
+  page's memory only, for dictionary suggestions (never sent anywhere). Deliberate differences from OpenWhispr: no
+  shared team dictionary, no provider keyword biasing (Parakeet has no biasing hook), no Dragon/UTI file import (bulk
+  paste import is there), dictionary prompt/suffix stays English (no UI-language catalog), and suggestions require
+  confirmation instead of auto-adding from edits in another app.
 - **Who may use voice in a session:** whoever may send to its agent (Send on the session's agent thing, as
   `SessionAccess` answers it). The room's address is refused to anyone else, and an open room closes the moment Send
   is taken back.

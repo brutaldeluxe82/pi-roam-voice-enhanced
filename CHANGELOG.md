@@ -1,3 +1,43 @@
+## [0.3.1]
+
+### Added
+
+- **Thinking level for cleanup**: alongside the cleanup model, Your settings → Voice now offers Pi Roam's reasoning
+  levels (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), stored in the `cleanup` preference, passed to
+  the cleanup task and to `models.completeSimple` as `reasoning` (omitted for `off`). Models that don't reason hide the
+  picker and run at `off`; a level a model lacks clamps to the nearest it supports. `VoiceModels` now reports each
+  model's `reasoning` flag and `thinkingLevels`. The `cleanup` preference is version 2 with a migration from version 1
+  keeping the old settings and setting thinking to `off`.
+- **OpenWhispr-style dictionary behaviour**:
+  - Deterministic replacement now uses OpenWhispr's snippet matcher semantics: Unicode word boundaries (start/end,
+    whitespace, punctuation, symbols), case-insensitive with Turkish `İ/ı` both ways, NFC normalization, longest key
+    first, multi-word keys as written, possessives kept (`Pi Roam's`), plurals not matched (`Pi Roams`), canonical terms
+    winning over aliases.
+  - OpenWhispr's limits: words up to 100 characters, up to 5,000 words, aliases capped at 50 per entry; control
+    characters and broken surrogates skipped; dedupe by OpenWhispr's `dictionaryWordKey` (NFC, trimmed, lowercase).
+    `dictionary` preference bumped to version 2 with a migration that keeps entries fitting the new limits.
+  - Cleanup prompt dictionary suffix now matches OpenWhispr byte for byte: `Custom Dictionary (use these exact spellings
+    when they appear in the text): ` followed by every personal term joined with `, ` (no term/character cap, no aliases
+    in the LLM list, as OpenWhispr excludes snippet triggers there too).
+  - Cleanup output validation ports OpenWhispr's dictionary-run checks: list/JSON/bullet/numbered/CJK prompt-copy
+    detection with lexical/fuzzy grounding and alignment growth, so legitimate consecutive terms and phonetic repairs
+    pass while leaked lists are rejected.
+  - Correction learning follows OpenWhispr's learner: edited-region windowing, word-level LCS substitutions, at most
+    half the words changed, at least 3 characters, common-word filter, edit distance ratio ≤ 0.65, dedupe, dictionary
+    (and alias) checks; no five-suggestion cap. Suggestions still require confirmation (Pi voice has no target-app edit
+    field) and now offer an **Undo** row after adding.
+  - Bulk paste **Import words** (comma/newline separated, as OpenWhispr's import) with the same validation and limits.
+- English and German texts for thinking levels, import and undo; tests extended for all of the above.
+
+### Changed
+
+- `VoiceModels` and `VoiceCleanup` remote contracts bumped to version 2 for the new fields.
+
+### Not ported (deliberate)
+
+- Shared/team dictionary lists, provider keyword biasing (Parakeet has no hook), Dragon TXT/XML file import, localized
+  dictionary prompt suffix, and automatic (unconfirmed) learning from a target-app edit field.
+
 ## [0.3.0]
 
 ### Added

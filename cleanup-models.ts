@@ -37,7 +37,12 @@ export function serveCleanupModels(host: FacetHost<PiRoamPrincipal>): void {
 									provider: row.provider,
 									name: row.name,
 									providerName: row.providerName,
-									models: row.models.map((model) => ({ model: model.model, name: model.name })),
+									models: row.models.map((model) => ({
+										model: model.model,
+										name: model.name,
+										reasoning: model.reasoning,
+										thinkingLevels: model.thinkingLevels,
+									})),
 								}),
 							);
 						} finally {

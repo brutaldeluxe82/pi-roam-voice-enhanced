@@ -34,8 +34,13 @@ import {
 	union,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
-import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
-import { DEFAULT_CLEANUP_CHOICE, DICTIONARY_MAX_ENTRIES } from "./cleanup.ts";
+import { ConversationKey, ThinkingLevel, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import {
+	DEFAULT_CLEANUP_CHOICE,
+	DICTIONARY_MAX_ALIASES,
+	DICTIONARY_MAX_WORDS,
+	DICTIONARY_WORD_MAX_LENGTH,
+} from "./cleanup.ts";
 import { messages } from "./messages.ts";
 import { voicePlugin } from "./plugin.ts";
 
@@ -258,36 +263,103 @@ export const PausePreference = voicePlugin.preference<number>("pause", {
  * (optional), and where it came from (manual by default; learned from a confirmed suggestion).
  */
 export const DictionaryEntry = obj({
-	term: str({ min: 1, max: 120 }),
-	aliases: opt(arr(str({ min: 1, max: 120 }), { max: 50 })),
+	term: str({ min: 1, max: DICTIONARY_WORD_MAX_LENGTH }),
+	aliases: opt(arr(str({ min: 1, max: DICTIONARY_WORD_MAX_LENGTH }), { max: DICTIONARY_MAX_ALIASES })),
 	source: opt(oneOf("manual", "learned")),
 });
 export type DictionaryEntry = Static<typeof DictionaryEntry>;
 
-/** The person's custom dictionary, applied deterministically before cleanup and sent with cleanup's prompt. */
+/**
+ * The person's custom dictionary: applied deterministically before cleanup and sent with cleanup's prompt.
+ * Version 2 adopts OpenWhispr's limits (words of at most 100 characters, at most 5,000); a version 1 value keeps
+ * its entries that fit (longer aliases dropped, longer terms dropped), folded by dictionaryWordKey.
+ */
 export const DictionaryPreference = voicePlugin.preference<DictionaryEntry[]>("dictionary", {
-	version: 1,
-	schema: arr(DictionaryEntry, { max: DICTIONARY_MAX_ENTRIES }),
+	version: 2,
+	schema: arr(DictionaryEntry, { max: DICTIONARY_MAX_WORDS }),
 	default: [],
+	migrate: (old) => {
+		const raw = Array.isArray(old) ? old : [];
+		const out: DictionaryEntry[] = [];
+		const seen = new Set<string>();
+		for (const item of raw) {
+			if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+			const value = item as Record<string, unknown>;
+			const term = typeof value.term === "string" ? value.term.trim() : "";
+			if (term === "" || term.length > DICTIONARY_WORD_MAX_LENGTH) continue;
+			const key = term.normalize("NFC").trim().toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			const aliases: string[] = [];
+			const seenAliases = new Set<string>();
+			if (Array.isArray(value.aliases)) {
+				for (const alias of value.aliases) {
+					if (typeof alias !== "string") continue;
+					const text = alias.trim();
+					if (text === "" || text.length > DICTIONARY_WORD_MAX_LENGTH) continue;
+					const aliasKey = text.normalize("NFC").trim().toLowerCase();
+					if (aliasKey === key || seenAliases.has(aliasKey)) continue;
+					seenAliases.add(aliasKey);
+					aliases.push(text);
+					if (aliases.length >= DICTIONARY_MAX_ALIASES) break;
+				}
+			}
+			out.push({
+				term,
+				...(aliases.length > 0 ? { aliases } : {}),
+				...(value.source === "manual" || value.source === "learned" ? { source: value.source } : {}),
+			});
+			if (out.length >= DICTIONARY_MAX_WORDS) break;
+		}
+		return out;
+	},
 });
 
 /** A cleanup model: a model provider's id (its thing's id) and a model's id there. */
 export const CleanupModel = obj({ provider: str({ min: 1, max: 200 }), model: str({ min: 1, max: 200 }) });
 export type CleanupModel = Static<typeof CleanupModel>;
 
-/** The person's cleanup settings: whether it runs, the model (null: the conversation's), and the system prompt. */
+/**
+ * The person's cleanup settings: whether it runs, the model (null: the conversation's) and its thinking level
+ * ("off": no reasoning, the default), and the system prompt.
+ */
 export const CleanupChoice = obj({
 	enabled: bool(),
 	model: union([CleanupModel, nul()]),
+	thinking: ThinkingLevel,
 	prompt: str({ min: 1, max: 16000 }),
 });
 export type CleanupChoice = Static<typeof CleanupChoice>;
 
-/** The person's transcription cleanup: on by default, the conversation's model, the default prompt. */
+/**
+ * The person's transcription cleanup: on by default, the conversation's model, thinking off, the default prompt.
+ * Version 2 adds `thinking`; a version 1 value keeps its settings with thinking off.
+ */
 export const CleanupPreference = voicePlugin.preference<CleanupChoice>("cleanup", {
-	version: 1,
+	version: 2,
 	schema: CleanupChoice,
 	default: DEFAULT_CLEANUP_CHOICE,
+	migrate: (old, from) => {
+		if (from === 1 && typeof old === "object" && old !== null && !Array.isArray(old)) {
+			const value = old as Record<string, unknown>;
+			const model = value.model;
+			const validModel =
+				model === null ||
+				(typeof model === "object" &&
+					model !== null &&
+					!Array.isArray(model) &&
+					typeof (model as Record<string, unknown>).provider === "string" &&
+					typeof (model as Record<string, unknown>).model === "string");
+			return {
+				enabled: typeof value.enabled === "boolean" ? value.enabled : DEFAULT_CLEANUP_CHOICE.enabled,
+				model: validModel ? (model as CleanupModel | null) : null,
+				thinking: "off",
+				prompt:
+					typeof value.prompt === "string" && value.prompt !== "" ? value.prompt : DEFAULT_CLEANUP_CHOICE.prompt,
+			};
+		}
+		return DEFAULT_CLEANUP_CHOICE;
+	},
 });
 
 /** One model provider's chat models, as the person's settings pick a cleanup model from. */
@@ -295,7 +367,14 @@ export const CleanupModelGroup = obj({
 	provider: str(),
 	name: str(),
 	providerName: str(),
-	models: arr(obj({ model: str(), name: str() })),
+	models: arr(
+		obj({
+			model: str(),
+			name: str(),
+			reasoning: bool(),
+			thinkingLevels: arr(ThinkingLevel),
+		}),
+	),
 });
 export type CleanupModelGroup = Static<typeof CleanupModelGroup>;
 
@@ -304,7 +383,7 @@ export type CleanupModelGroup = Static<typeof CleanupModelGroup>;
  * offer new sessions in Global (the Pi's providers), without credentials.
  */
 export const VoiceModels = voicePlugin.remote("models", {
-	version: 1,
+	version: 2,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -317,7 +396,8 @@ export const CleanupArgs = obj({
 	text: str({ min: 1, max: 20000 }),
 	prompt: str({ min: 1, max: 16000 }),
 	model: union([CleanupModel, nul()]),
-	dictionary: arr(DictionaryEntry, { max: DICTIONARY_MAX_ENTRIES }),
+	thinking: ThinkingLevel,
+	dictionary: arr(DictionaryEntry, { max: DICTIONARY_MAX_WORDS }),
 	agentName: opt(str({ max: 100 })),
 	language: opt(Language),
 });
@@ -333,7 +413,7 @@ export type CleanupAnswer = Static<typeof CleanupAnswer>;
  * one), validates the answer and falls back to the input on any error, invalid output or timeout.
  */
 export const VoiceCleanup = voicePlugin.remote("cleanup", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),

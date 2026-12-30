@@ -25,8 +25,11 @@ import {
 	buildCleanupSystemPrompt,
 	buildCleanupUserPrompt,
 	CLEANUP_TIMEOUT_MS,
+	type CleanupThinking,
+	clampThinkingLevel,
 	cleanupMaxTokens,
 	finalizeCleanup,
+	supportedThinkingLevels,
 } from "./cleanup.ts";
 import { type CleanupAnswer, type CleanupArgs, VoiceCleanup } from "./contract.ts";
 import { voicePlugin } from "./plugin.ts";
@@ -39,6 +42,7 @@ export type CleanupTaskInput = {
 	readonly candidates: readonly Candidate[];
 	readonly system: string;
 	readonly user: string;
+	readonly thinking: CleanupThinking;
 	readonly maxTokens: number;
 	readonly timeoutMs: number;
 };
@@ -76,6 +80,10 @@ export const CleanupTask = defineTask<CleanupTaskInput, CleanupTaskState, Cleanu
 					result = { text: "", stopReason: "error", error: "no cleanup model available" };
 				} else {
 					const signal = AbortSignal.any([runtime.signal, AbortSignal.timeout(task.input.timeoutMs)]);
+					const thinking = clampThinkingLevel(
+						task.input.thinking,
+						supportedThinkingLevels(found.model.reasoning, found.model.thinkingLevelMap),
+					);
 					const message = await runtime.models.completeSimple(
 						found.model,
 						{
@@ -86,6 +94,7 @@ export const CleanupTask = defineTask<CleanupTaskInput, CleanupTaskState, Cleanu
 							signal,
 							temperature: 0,
 							maxTokens: task.input.maxTokens,
+							...(thinking === "off" ? {} : { reasoning: thinking }),
 						},
 					);
 					const text = message.content
@@ -176,6 +185,7 @@ export function serveCleanup(host: FacetHost<PiRoamPrincipal>): void {
 										candidates,
 										system,
 										user,
+										thinking: args.thinking,
 										maxTokens: cleanupMaxTokens(args.text),
 										timeoutMs: CLEANUP_TIMEOUT_MS,
 									},

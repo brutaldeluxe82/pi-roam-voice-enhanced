@@ -25,9 +25,15 @@ import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useEffect, useState } from "react";
 import { languagesOf, PAUSES, resolved, SPEEDS } from "./choice.ts";
 import {
+	CLEANUP_THINKING_LEVELS,
+	type CleanupThinking,
+	clampThinkingLevel,
 	DEFAULT_CLEANUP_PROMPT,
+	DICTIONARY_WORD_MAX_LENGTH,
 	formatAliases,
 	parseAliases,
+	parseDictionaryImportText,
+	planDictionaryImport,
 	suggestCorrections,
 	updateDictionaryEntry,
 	withDictionaryEntry,
@@ -196,6 +202,7 @@ function pauseOptions(pause: number): number[] {
 const MODEL_SHEET = "pi-roam-voice-enhanced.cleanup-model";
 const PROMPT_SHEET = "pi-roam-voice-enhanced.cleanup-prompt";
 const ENTRY_SHEET = "pi-roam-voice-enhanced.dictionary-entry";
+const IMPORT_SHEET = "pi-roam-voice-enhanced.dictionary-import";
 
 /** Nothing of the models remote's state is shown (its list is a method). */
 const NO_MODELS_READ = [] as const;
@@ -222,6 +229,10 @@ function CleanupSettings() {
 	const [editing, setEditing] = useState<
 		{ readonly at: number | undefined; readonly term: string; readonly aliases: string } | undefined
 	>(undefined);
+	const [importText, setImportText] = useState("");
+	const [lastLearned, setLastLearned] = useState<
+		{ readonly term: string; readonly previous: readonly DictionaryEntry[] } | undefined
+	>(undefined);
 
 	useEffect(() => {
 		if (modelsHeld === undefined || loaded) return;
@@ -237,19 +248,42 @@ function CleanupSettings() {
 	const saveCleanup = (next: CleanupChoice) => {
 		void action.overlap((ctx) => setCleanup(next, ctx));
 	};
-	const saveDictionary = (next: readonly DictionaryEntry[]) => {
+	const writeDictionary = (next: readonly DictionaryEntry[]) => {
 		void action.overlap((ctx) => setDictionary([...next], ctx));
 	};
+	const saveDictionary = (next: readonly DictionaryEntry[]) => {
+		setLastLearned(undefined);
+		writeDictionary(next);
+	};
+	const importPlan = planDictionaryImport(parseDictionaryImportText(importText), dictionary);
+	const termDraft = editing?.term.trim() ?? "";
+	const aliasDraft = editing === undefined ? [] : parseAliases(editing.aliases);
+	const draftTooLong =
+		termDraft.length > DICTIONARY_WORD_MAX_LENGTH ||
+		aliasDraft.some((alias) => alias.length > DICTIONARY_WORD_MAX_LENGTH);
+	const chosenGroup =
+		cleanup.model === null ? undefined : models?.find((one) => one.provider === cleanup.model?.provider);
+	const chosenModel =
+		cleanup.model === null ? undefined : chosenGroup?.models.find((one) => one.model === cleanup.model?.model);
 	const modelValue =
 		cleanup.model === null
 			? t("cleanupSameModel")
-			: (() => {
-					const group = models?.find((one) => one.provider === cleanup.model?.provider);
-					const model = group?.models.find((one) => one.model === cleanup.model?.model);
-					return model === undefined
-						? `${cleanup.model.provider}/${cleanup.model.model}`
-						: `${group?.providerName ?? cleanup.model.provider} · ${model.name}`;
-				})();
+			: chosenModel === undefined
+				? `${cleanup.model.provider}/${cleanup.model.model}`
+				: `${chosenGroup?.providerName ?? cleanup.model.provider} · ${chosenModel.name}`;
+	const thinkingLevels =
+		cleanup.model === null
+			? [...CLEANUP_THINKING_LEVELS]
+			: chosenModel === undefined
+				? [...CLEANUP_THINKING_LEVELS]
+				: chosenModel.thinkingLevels.length > 0
+					? [...chosenModel.thinkingLevels]
+					: chosenModel.reasoning
+						? [...CLEANUP_THINKING_LEVELS]
+						: (["off"] as CleanupThinking[]);
+	const thinkingOffered = thinkingLevels.length > 1;
+	const thinkingShown = clampThinkingLevel(cleanup.thinking, thinkingLevels);
+	const thinkingKnownUnsupported = cleanup.model !== null && chosenModel !== undefined && !thinkingOffered;
 	const last = lastTranscript();
 	const suggestions = last === undefined ? [] : suggestCorrections(last.raw, last.final, dictionary);
 	return (
@@ -274,6 +308,21 @@ function CleanupSettings() {
 					onChoose={() => sheet.open(MODEL_SHEET)}
 					value={modelValue}
 				/>
+				{thinkingKnownUnsupported ? (
+					<RowNote data={{ "data-cleanup-thinking-unsupported": "" }}>{t("cleanupThinkingUnsupported")}</RowNote>
+				) : cleanup.model !== null && models === undefined ? null : (
+					<PickRow
+						data={{ "data-cleanup-thinking": thinkingShown }}
+						description={t("cleanupThinkingHint")}
+						label={t("cleanupThinking")}
+						onPick={(next) => {
+							const thinking = CLEANUP_THINKING_LEVELS.find((level) => level === next) ?? "off";
+							saveCleanup({ ...cleanup, thinking });
+						}}
+						options={thinkingLevels.map((level) => ({ value: level, label: t("thinkingLevel", level) }))}
+						value={thinkingShown}
+					/>
+				)}
 				<ValueRow
 					data={{ "data-cleanup-prompt": "" }}
 					description={t("cleanupPromptHint")}
@@ -317,6 +366,25 @@ function CleanupSettings() {
 						sheet.open(ENTRY_SHEET);
 					}}
 				/>
+				<ActionRow
+					data={{ "data-dictionary-import": "" }}
+					label={t("dictionaryImport")}
+					onChoose={() => {
+						setImportText("");
+						sheet.open(IMPORT_SHEET);
+					}}
+				/>
+				{lastLearned === undefined ? null : (
+					<ActionRow
+						data={{ "data-dictionary-undo-learn": lastLearned.term }}
+						label={t("dictionaryUndoLearn", lastLearned.term)}
+						onChoose={() => {
+							const previous = lastLearned.previous;
+							setLastLearned(undefined);
+							writeDictionary(previous);
+						}}
+					/>
+				)}
 			</RowList>
 			{suggestions.length === 0 ? null : (
 				<>
@@ -462,14 +530,15 @@ function CleanupSettings() {
 							value={editing.aliases}
 						/>
 					</RowList>
+					{draftTooLong ? <ErrorLine text={t("dictionaryWordTooLong", DICTIONARY_WORD_MAX_LENGTH)} /> : null}
 					<RowList>
 						<ActionRow
 							data={{ "data-dictionary-save": "" }}
-							disabled={editing.term.trim() === ""}
+							disabled={editing.term.trim() === "" || draftTooLong}
 							label={t("save")}
 							onChoose={() => {
 								const term = editing.term.trim();
-								if (term === "") return;
+								if (term === "" || draftTooLong) return;
 								const aliases = parseAliases(editing.aliases);
 								const entry: DictionaryEntry = { term, ...(aliases.length > 0 ? { aliases } : {}) };
 								if (editing.at === undefined) {
@@ -499,6 +568,62 @@ function CleanupSettings() {
 								}}
 							/>
 						)}
+					</RowList>
+				</SheetFrame>
+			) : null}
+			{sheet.isOpen(IMPORT_SHEET) ? (
+				<SheetFrame onClose={sheet.close} title={t("dictionaryImport")}>
+					<Text>{t("dictionaryImportHint")}</Text>
+					<textarea
+						aria-label={t("dictionaryImport")}
+						data-dictionary-import-editor=""
+						onChange={(event) => setImportText(event.target.value)}
+						placeholder={t("dictionaryImportPlaceholder")}
+						rows={8}
+						style={{
+							width: "100%",
+							boxSizing: "border-box",
+							fontFamily: "inherit",
+							fontSize: "0.9em",
+							lineHeight: 1.45,
+							padding: "0.6em",
+							resize: "vertical",
+						}}
+						value={importText}
+					/>
+					<RowNote>
+						{t("dictionaryImportReady", importPlan.add.length)}
+						{importPlan.tooLong +
+							importPlan.unreadable +
+							importPlan.overLimit +
+							importPlan.duplicates +
+							importPlan.skippedExisting >
+						0
+							? ` ${t(
+									"dictionaryImportIgnored",
+									importPlan.tooLong +
+										importPlan.unreadable +
+										importPlan.overLimit +
+										importPlan.duplicates +
+										importPlan.skippedExisting,
+								)}`
+							: null}
+					</RowNote>
+					<RowList>
+						<ActionRow
+							data={{ "data-dictionary-import-save": "" }}
+							disabled={importPlan.add.length === 0}
+							label={t("save")}
+							onChoose={() => {
+								if (importPlan.add.length === 0) return;
+								let next = dictionary;
+								for (const word of importPlan.add)
+									next = withDictionaryEntry(next, { term: word, source: "manual" });
+								saveDictionary(next);
+								setImportText("");
+								sheet.close();
+							}}
+						/>
 					</RowList>
 				</SheetFrame>
 			) : null}
