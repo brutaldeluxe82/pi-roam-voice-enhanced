@@ -66,7 +66,7 @@ export function serveOwnSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				const process = new OwnProcess({
 					file,
 					// The cache: all of it can be downloaded again.
-					folder: join(runtime.value.cacheDir, "badlogic.voice"),
+					folder: join(runtime.value.cacheDir, "olly.voice"),
 					onProgress: (next) => {
 						// Unloaded, it still tells that it stopped: nobody listens any more.
 						if (current !== process) return;
@@ -75,7 +75,7 @@ export function serveOwnSpeech(host: FacetHost<PiRoamPrincipal>): void {
 						phase = next.phase;
 						progress.set({ ...next, supported: file !== undefined });
 					},
-					log: (line) => console.log(`[badlogic.voice speech] ${line}`),
+					log: (line) => console.log(`[olly.voice speech] ${line}`),
 				});
 				progress.set({ ...OFF, supported: file !== undefined });
 				current = process;

@@ -286,7 +286,7 @@ export class VoiceEngine {
 	readonly #members = new Map<string, RoomMember>();
 	readonly #talking = new Set<string>();
 	#me: string | undefined;
-	/** The microphone is muted (each start begins unmuted). */
+	/** The microphone is muted: kept across stop and start (the page keeps it per conversation, until unmuted). */
 	#muted = false;
 	/** This person's pause before an utterance ends (seconds), sent to the room. */
 	#pause: number | undefined;
@@ -358,6 +358,7 @@ export class VoiceEngine {
 		settings: () => VoiceSettings,
 		onChange: () => void,
 		producer: () => boolean,
+		muted = false,
 		sendLog?: (batch: LogBatch) => Promise<void>,
 	) {
 		this.#room = room;
@@ -365,6 +366,7 @@ export class VoiceEngine {
 		this.#settings = settings;
 		this.#onChange = onChange;
 		this.#producer = producer;
+		this.#muted = muted;
 		this.#sendLog = sendLog;
 	}
 
@@ -425,7 +427,6 @@ export class VoiceEngine {
 		this.#running = true;
 		this.error = undefined;
 		this.audioBlocked = false;
-		this.#muted = false;
 		this.#set("connecting");
 		this.#baseline = undefined;
 		this.#skip.clear();

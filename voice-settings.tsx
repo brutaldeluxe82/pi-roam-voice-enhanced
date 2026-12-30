@@ -30,7 +30,7 @@ const SERVICE_READ = ["configured", "voices", "failure"] as const;
 const NO_PARAMS = {};
 
 /** The voices sheet. */
-const VOICES = "badlogic.voice.voices";
+const VOICES = "olly.voice.voices";
 
 /** The Voice section: the speech service's state, then the person's choices. */
 export function VoiceSection() {

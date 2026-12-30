@@ -14,7 +14,8 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
 - **Talk.** Each pause sends what you said as your message. Talk over an answer to stop it; say "stop" (or "be
   quiet", "never mind") to stop the agent too.
 - **Tap the orb** while an answer is read to stop the reading; tap it again to turn voice mode off. The small
-  microphone beside it mutes you while keeping voice mode on.
+  microphone beside it mutes you while keeping voice mode on; mute is kept per conversation while the page is open
+  (leaving and coming back, or turning voice mode off and on again, stays muted until you unmute).
 - **Your voice:** Your settings → Voice: the voice (a tap plays it), the language it speaks, the speed, and the pause before what you said is sent. These are your preferences:
   the same in every conversation and on every browser.
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).
@@ -29,13 +30,13 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
 Needs Pi Roam 1.12 or newer. On the Plugins page: **Add plugin**, with this repository's address:
 
 ```text
-https://github.com/badlogic/pi-roam-voice
+https://github.com/brutaldeluxe82/pi-roam-voice
 ```
 
 Or from a terminal on the Pi's machine:
 
 ```sh
-pi-roam plugin install https://github.com/badlogic/pi-roam-voice
+pi-roam plugin install https://github.com/brutaldeluxe82/pi-roam-voice
 ```
 
 That's all. Tap the microphone in a session, accept the voices' licence, and the Pi downloads what it needs and starts
@@ -51,7 +52,7 @@ The plugin has no runtime dependencies: Pi Roam, React and Elanor are the runnin
 
 Voice mode works with one speech server, `pi-speech`: speech to text with Silero VAD and Parakeet TDT 0.6B v3, text to
 speech with Supertonic 3, on the CPU. The plugin runs its own (one executable per system). It runs on the Pi's
-machine or on another one. The **Speech service** (`badlogic.voice.speech`) says where: Global's Settings (Settings →
+machine or on another one. The **Speech service** (`olly.voice.speech`) says where: Global's Settings (Settings →
 What is here, under Configuration).
 
 ### On this machine
@@ -66,13 +67,13 @@ licence (use restrictions included), once for the Pi:
 - **In the Settings:** **Accept and download 1.1 GB**, the same download.
 
 Who isn't an Admin of Global reads who can do it. A failure is said, tried again by itself, and at once with **Try
-again**. An agent can choose this machine (`badlogic__voice__speech__configure`, `own: true`), but not accept the licence.
+again**. An agent can choose this machine (`olly__voice__speech__configure`, `own: true`), but not accept the licence.
 Who accepted and when is kept in the plugin's `setups` table.
 
 - **Remove downloaded models** in the Settings, for who may manage it (people, not agents): stops the server for everyone,
-  deletes `badlogic.voice/models` and forgets the acceptance, so the next tap on a microphone asks again. Not while it
+  deletes `olly.voice/models` and forgets the acceptance, so the next tap on a microphone asks again. Not while it
   downloads.
-- Its models go into the Pi's cache folder (`badlogic.voice/models`), each file checked; a download that broke goes on
+- Its models go into the Pi's cache folder (`olly.voice/models`), each file checked; a download that broke goes on
   where it stopped. The Settings show how far it is, then the server's version and voices.
 - It listens on 127.0.0.1 only, on a free port, with a token made at each start. It starts and ends with the Pi, and is
   started again should it die.
@@ -95,7 +96,7 @@ no pi-speech at all: other speech services don't work.
 
 The token can also be set from a shell on the Pi's machine without it appearing anywhere else (not in a form, a tool call
 or a transcript): the Speech service makes a single-use address valid for 5 minutes (its `tokenDrop`; for an agent that
-is Admin of Global, `badlogic__voice__speech__drop`), which takes the token as a POST's body:
+is Admin of Global, `olly__voice__speech__drop`), which takes the token as a POST's body:
 
 ```sh
 sed -n 's/^VOICE_TOKEN=//p' .env | curl -fsS --data-binary @- "https://<your pi><path>"
@@ -108,8 +109,8 @@ sed -n 's/^VOICE_TOKEN=//p' .env | curl -fsS --data-binary @- "https://<your pi>
 - **The voices' licence binds who uses them.** Supertonic 3 is free, also commercially, under OpenRAIL-M: among its use
   restrictions are no medical advice, no imitating people without consent, and saying that a machine speaks where its
   speech is published. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) has it whole, with Parakeet's (CC BY 4.0, NVIDIA).
-- Agents get `badlogic__voice__speech__read` (where it runs, what it is doing), and `__configure` and `__drop` with Admin
-  of Global. They have these three tools from a set, **Speech service tools** (`badlogic.voice.tools`): one at Global with
+- Agents get `olly__voice__speech__read` (where it runs, what it is doing), and `__configure` and `__drop` with Admin
+  of Global. They have these three tools from a set, **Speech service tools** (`olly.voice.tools`): one at Global with
   every tool on. Settings → Things → Agent tools → Speech service tools switches single ones off for a place and everything
   below it (Override here), or takes them out (Disable here). A closed place (Inherit things off) has none until somebody
   lets the set in or makes one there. Voice mode doesn't depend on it.
@@ -130,10 +131,10 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
   `SessionAccess` answers it). The room's address is refused to anyone else, and an open room closes the moment Send
   is taken back.
 - **One voice per person**, not per conversation: the voice and the pause are the person's preferences
-  (`badlogic.voice.voice`, `badlogic.voice.pause`). Each person has a voice room of their own per conversation on the
+  (`olly.voice.voice`, `olly.voice.pause`). Each person has a voice room of their own per conversation on the
   speech service (`p2-roam-<hash of session, conversation and person>`), where they are its owner: the room says the
   agent's answers in their voice, and their other tabs and devices join the same room, so a sentence is said once.
-- **Browsers never reach the speech service.** `WS /x/badlogic.voice/room/<session>/<conversation>` (a single-use
+- **Browsers never reach the speech service.** `WS /x/olly.voice/room/<session>/<conversation>` (a single-use
   address from `VoiceService.roomUrl`) is bridged on the server to the service's `/room`. The server signs in with the
   token and sets the identity headers from the request's person, never from the page. Only the room's commands pass
   (`reset`, `vad`, `config`, `speak`, `cancel`), and audio passes both ways.
@@ -146,8 +147,8 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
   words, transcripts waiting for the link, Markdown to speech), ported by way of the game lab's copy. Added here: the
   audio unlocked in the starting tap, the wake lock taken again when the page comes back, and microphone errors in
   words.
-- **Diagnostics:** the page's voice log goes to the server's log (`POST /x/badlogic.voice/log`, lines
-  `[badlogic.voice <person> <client>] …`), since a phone's console is out of reach.
+- **Diagnostics:** the page's voice log goes to the server's log (`POST /x/olly.voice/log`, lines
+  `[olly.voice <person> <client>] …`), since a phone's console is out of reach.
 
 ## Files
 

@@ -9,7 +9,7 @@ import { languagesOf, resolved } from "../choice.ts";
 import { downloadOf } from "../executables.ts";
 import { executableName } from "../own-process.ts";
 import { setupOf, voicesOf, whereOf } from "../speech.ts";
-import { microphoneError } from "../voice/engine.ts";
+import { microphoneError, VoiceEngine } from "../voice/engine.ts";
 import { Interruption, isEcho } from "../voice/interruption.ts";
 import { setVoice, VOICE_PROMPT, voicePrompt, voiceSection } from "../worker.ts";
 import { FAKE_VOICES } from "./fake-speech.ts";
@@ -102,6 +102,64 @@ describe("the microphone's refusals", () => {
 		const busy = new Error("busy");
 		busy.name = "NotReadableError";
 		assert.match(microphoneError(busy), /in use/);
+	});
+});
+
+describe("the microphone's mute", () => {
+	it("keeps the mute across start and in the conversation's next engine", async () => {
+		const denied = new Error("Permission denied");
+		denied.name = "NotAllowedError";
+		const saved = new Map<string, PropertyDescriptor | undefined>();
+		const define = (name: string, value: unknown) => {
+			saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			Object.defineProperty(globalThis, name, { configurable: true, value });
+		};
+		const error = console.error;
+		define("document", {
+			addEventListener: () => {},
+			removeEventListener: () => {},
+			visibilityState: "visible",
+		});
+		define("addEventListener", () => {});
+		define("removeEventListener", () => {});
+		define("navigator", {
+			mediaDevices: {
+				getUserMedia: async () => {
+					throw denied;
+				},
+				removeEventListener: () => {},
+			},
+		});
+		console.error = () => {};
+		try {
+			const make = (muted?: boolean) =>
+				new VoiceEngine(
+					{ address: async () => "/x" },
+					() => undefined,
+					() => ({ voice: "supertonic-F1", speed: 1 }),
+					() => {},
+					() => true,
+					muted,
+				);
+			assert.equal(make().muted, false);
+			const engine = make(true);
+			assert.equal(engine.muted, true);
+			engine.setMuted(false);
+			assert.equal(engine.muted, false);
+			engine.setMuted(true);
+			assert.equal(engine.muted, true);
+			// jsdom-less start fails at the microphone, after the point where a start used to unmute.
+			await engine.start();
+			assert.equal(engine.running, false);
+			assert.equal(engine.muted, true);
+			assert.equal(make(true).muted, true, "a new engine starts with the conversation's remembered mute");
+		} finally {
+			console.error = error;
+			for (const [name, descriptor] of saved) {
+				if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+				else Object.defineProperty(globalThis, name, descriptor);
+			}
+		}
 	});
 });
 

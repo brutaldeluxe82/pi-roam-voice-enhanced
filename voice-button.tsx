@@ -2,9 +2,10 @@
 // the speech server can be used, or can be set up on this machine (`voice-setup.tsx`: the first tap asks, then it
 // downloads, then voice mode starts by itself). A tap turns voice mode on (the microphone's permission, the audio
 // unlocked in that tap); on, it is an orb showing what voice mode does (listening, hearing you, the agent working,
-// preparing speech, speaking) that pulses with the sound, beside a mute switch. A tap on the orb stops the speech while
-// an answer is read, lets blocked audio play, else turns voice mode off. The state and an error are its label and
-// title; under the composer only an error shows, while it lasts (`VoiceStatus`).
+// preparing speech, speaking) that pulses with the sound, beside a mute switch (per conversation: it stays muted when
+// its voice mode is suspended and started again, until unmuted). A tap on the orb stops the speech while an answer is
+// read, lets blocked audio play, else turns voice mode off. The state and an error are its label and title; under the
+// composer only an error shows, while it lasts (`VoiceStatus`).
 //
 // The engine (`voice/engine.ts`, p2's) is one per conversation shown: leaving the conversation (another session, a
 // subagent's tab) suspends its voice mode, coming back starts it again until a tap turns it off; closing the page ends
@@ -134,10 +135,17 @@ const remembered = new Set<string>();
 /** Why voice mode can't start or ended, by conversation: the microphone refused ahead, its models removed. */
 const refused = new Map<string, string>();
 
+/**
+ * The conversations whose microphone is muted in this page (`session#conversation`): it stays muted when its voice
+ * mode is suspended and started again (another session, a subagent's tab) until unmuted; closing the page forgets it.
+ */
+const muted = new Set<string>();
+
 /** As a page opened anew (tests). */
 export function forgetAll(): void {
 	remembered.clear();
 	refused.clear();
+	muted.clear();
 }
 
 /** The setup's sheet. */
@@ -241,6 +249,12 @@ function VoiceControl({
 		remembered.delete(key);
 		live.changed();
 	};
+	const mute = (next: boolean) => {
+		if (next) muted.add(key);
+		else muted.delete(key);
+		engine.setMuted(next);
+		for (const other of all.get(key) ?? []) other.setMuted(next);
+	};
 	const press = () => {
 		if (tap === "toggle") return toggle();
 		if (tap === "forget") return forget();
@@ -286,7 +300,7 @@ function VoiceControl({
 					data-voice-mute={engine.muted ? "on" : "off"}
 					density="default"
 					hierarchy="tertiary"
-					onClick={() => engine.setMuted(!engine.muted)}
+					onClick={() => mute(!engine.muted)}
 				>
 					{engine.muted ? <MicOffIcon /> : <MicIcon />}
 				</IconButton>
@@ -400,6 +414,7 @@ function useVoiceEngine({
 					live.changed();
 				},
 				() => true,
+				muted.has(`${session}#${conversation}`),
 				sendLog,
 			),
 		[session, conversation],
@@ -452,7 +467,7 @@ function useVoiceEngine({
 		else wasOn.delete(mode);
 		void switchRun((ctx) => mode.set({ on: running, ...(language === undefined ? {} : { language }) }, ctx)).then(
 			(done) => {
-				if (done.kind === "failed") reportError("badlogic.voice: voice mode's switch", done.error);
+				if (done.kind === "failed") reportError("olly.voice: voice mode's switch", done.error);
 			},
 		);
 	}, [mode, running, language, switchRun]);

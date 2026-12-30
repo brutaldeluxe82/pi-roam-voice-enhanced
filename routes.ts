@@ -2,7 +2,7 @@
 //
 //   GET  <SAMPLE_PATH>?voice&speed&language  a short sample of a voice as audio/wav, for a signed-in person
 //                                                   (the Voice section of their settings), kept per voice and text
-//   POST <LOG_PATH>  { client, events: [{ t, message }] }  the page's voice diagnostics, one `[badlogic.voice …]`
+//   POST <LOG_PATH>  { client, events: [{ t, message }] }  the page's voice diagnostics, one `[olly.voice …]`
 //                                                   line each in the server's log (a phone's console is out of reach)
 //   POST <TOKEN_PATH>/<nonce>  the token as the body: a token drop (`SpeechKind.tokenDrop`), single use, 5 minutes;
 //                                                   public: the nonce is the capability
@@ -116,9 +116,7 @@ async function log(request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
 	for (const { t, message } of body.events) {
 		if (typeof t !== "number" || typeof message !== "string") continue;
 		const at = Number.isFinite(t) ? new Date(t).toISOString().slice(11, 23) : "?";
-		console.log(
-			`[badlogic.voice ${who} ${client}] ${at} ${message.slice(0, MAX_LOG_MESSAGE).replace(/\p{Cc}/gu, " ")}`,
-		);
+		console.log(`[olly.voice ${who} ${client}] ${at} ${message.slice(0, MAX_LOG_MESSAGE).replace(/\p{Cc}/gu, " ")}`);
 	}
 	return { kind: "json", value: null, status: 200 };
 }

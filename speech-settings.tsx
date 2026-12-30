@@ -40,7 +40,7 @@ export const SETTINGS_READ = ["url", "tokenSet", "own", "asked", "ownProgress"] 
 const SERVICE_READ = ["voices", "failure", "version"] as const;
 
 /** How to run pi-speech on another machine. */
-const ELSEWHERE = "https://github.com/badlogic/pi-roam-voice/blob/main/speech/README.md#on-another-machine";
+const ELSEWHERE = "https://github.com/brutaldeluxe82/pi-roam-voice/blob/main/speech/README.md#on-another-machine";
 
 /** The service, for what it can do. */
 const NO_READ = [] as const;

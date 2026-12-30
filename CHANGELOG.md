@@ -1,3 +1,16 @@
+## [0.2.2]
+
+### Added
+
+- Mute is kept per conversation while the page is open: muting the microphone, switching to another session and coming
+  back leaves it muted until you unmute it there.
+
+### Changed
+
+- Forked from `badlogic/pi-roam-voice` as `olly.voice` (npm `olly-voice`), so it can live beside the original. Its
+  plugin names, routes, preference keys and cache folder are `olly.voice`; the speech server's executable is still
+  fetched from the upstream `release` branch (pinned commit, length and sha256).
+
 ## [0.2.1]
 
 ### Fixed

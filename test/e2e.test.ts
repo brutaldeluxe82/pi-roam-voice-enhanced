@@ -410,7 +410,7 @@ describe("the speech service run on this machine", () => {
 		});
 		// As a Pi that ran it here before the licence was asked for left it: running, no row of an acceptance.
 		const store = new DatabaseSync(join(t.dataDir, "server", "store.sqlite"), { timeout: 5000 });
-		const gone = store.prepare('DELETE FROM "badlogic.voice.store:badlogic.voice.setups"').run();
+		const gone = store.prepare('DELETE FROM "olly.voice.store:olly.voice.setups"').run();
 		store.close();
 		assert.equal(gone.changes, 1);
 		await asAdmin(async (ref, ctx) => {

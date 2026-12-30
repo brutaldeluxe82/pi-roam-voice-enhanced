@@ -18,7 +18,7 @@ let folder: string;
 let file: string;
 let own: OwnProcess | undefined;
 before(async () => {
-	const parent = join(homedir(), ".cache", "badlogic-voice-test");
+	const parent = join(homedir(), ".cache", "olly-voice-test");
 	await mkdir(parent, { recursive: true });
 	folder = await mkdtemp(join(parent, "own-"));
 	file = await withFakeServer(folder);
