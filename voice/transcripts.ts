@@ -50,6 +50,8 @@ export class PendingTranscripts {
 	readonly #items: Pending[] = [];
 	#flushing: Promise<void> | undefined;
 	#again = false;
+	#paused = false;
+	#failure: { readonly text: string; readonly message: string } | undefined;
 	#retry: ReturnType<typeof setTimeout> | undefined;
 	#waiting = false;
 	readonly #carried: string[] = [];
@@ -59,6 +61,13 @@ export class PendingTranscripts {
 
 	constructor(options: TranscriptOptions) {
 		this.#options = options;
+	}
+
+	/** Whether anything is being sent, waiting, carried, or being stopped. */
+	get pending(): boolean {
+		return (
+			this.#items.length > 0 || this.#carried.length > 0 || this.#stop !== undefined || this.#flushing !== undefined
+		);
 	}
 
 	get size(): number {
@@ -78,6 +87,7 @@ export class PendingTranscripts {
 		const kept = texts.filter((text) => text.trim());
 		if (kept.length === 0) return;
 		this.#carried.push(...kept);
+		this.#options.onChange();
 		clearTimeout(this.#carryTimer);
 		this.#carryTimer = setTimeout(() => {
 			const alone = this.#carried.splice(0);
@@ -98,8 +108,38 @@ export class PendingTranscripts {
 			.catch((error: unknown) => this.#options.log(`stop failed: ${messageOf(error)}`))
 			.finally(() => {
 				if (this.#stop === settled) this.#stop = undefined;
+				this.#options.onChange();
 			});
 		this.#stop = settled;
+		this.#options.onChange();
+	}
+
+	/** A refused message remains here for display and deliberate retry. */
+	get failure(): { readonly text: string; readonly message: string } | undefined {
+		return this.#failure;
+	}
+
+	retryFailure(): void {
+		if (this.#failure === undefined) return;
+		this.#failure = undefined;
+		this.#options.onChange();
+		void this.flush();
+	}
+
+	/** Stop holds already spoken text; only an explicit send resumes it. */
+	pause(): void {
+		this.#paused = true;
+		this.#options.onChange();
+	}
+
+	get paused(): boolean {
+		return this.#paused;
+	}
+
+	resume(): void {
+		this.#paused = false;
+		this.#options.onChange();
+		void this.flush();
 	}
 
 	/** Queues `text`; one that `interrupts` stops a busy run before it is sent (`voiceMessage`). */
@@ -110,6 +150,10 @@ export class PendingTranscripts {
 		}
 		const limit = this.#options.limit ?? 10;
 		if (this.#items.length >= limit) {
+			if (this.#failure !== undefined && this.#items.length === 1) {
+				this.#options.onError("Too many messages waiting; the new message was not queued");
+				return;
+			}
 			// The one being sent may already be placed; the next oldest goes.
 			const dropAt = this.#items.length > 1 ? 1 : 0;
 			this.#items.splice(dropAt, 1);
@@ -123,6 +167,7 @@ export class PendingTranscripts {
 
 	/** Sends what waits, in order; one flush at a time (a call during one makes it go round again). */
 	flush(): Promise<void> {
+		if (this.#paused || this.#failure !== undefined) return Promise.resolve();
 		clearTimeout(this.#retry);
 		this.#retry = undefined;
 		if (this.#flushing) {
@@ -131,7 +176,10 @@ export class PendingTranscripts {
 		}
 		this.#flushing = this.#run().finally(() => {
 			this.#flushing = undefined;
+			const again = this.#again;
+			this.#again = false;
 			this.#options.onChange();
+			if (again && !this.#paused && this.#failure === undefined && this.#items.length > 0) void this.flush();
 		});
 		return this.#flushing;
 	}
@@ -143,6 +191,7 @@ export class PendingTranscripts {
 		this.#retry = undefined;
 		if (this.#items.length > 0) this.#options.log(`${this.#items.length} transcripts dropped (voice mode off)`);
 		this.#items.length = 0;
+		this.#failure = undefined;
 		this.#waiting = false;
 	}
 
@@ -151,8 +200,10 @@ export class PendingTranscripts {
 		do {
 			this.#again = false;
 			for (let item = this.#items[0]; item; item = this.#items[0]) {
+				if (this.#paused) return;
 				// A stop in flight first: a message sent meanwhile would be withdrawn by it.
 				if (this.#stop) await this.#stop;
+				if (this.#paused) return;
 				if (!item.attempted && this.#carried.length > 0) {
 					clearTimeout(this.#carryTimer);
 					item.text = [...this.#carried.splice(0), item.text].join("\n\n");
@@ -185,6 +236,12 @@ export class PendingTranscripts {
 							item.text = [...restored, item.text].join("\n\n");
 							log(`stopped; ${restored.length} queued message(s) of yours go with this one`);
 						} else log("stopped");
+						// Stop may have been spoken while this stop call was pending: do not start a new run.
+						if (this.#paused) {
+							item.interrupts = false;
+							item.attempted = false;
+							return;
+						}
 					}
 					await chat.send(item.text, item.requestId);
 					const at = this.#items.indexOf(item);
@@ -203,9 +260,10 @@ export class PendingTranscripts {
 						this.#retry = setTimeout(() => void this.flush(), this.#options.retryMs ?? 3000);
 						return;
 					}
-					const at = this.#items.indexOf(item);
-					if (at >= 0) this.#items.splice(at, 1);
-					onError(`Send failed: ${messageOf(error)}`);
+					const message = `Send failed: ${messageOf(error)}`;
+					this.#failure = { text: item.text, message };
+					onError(message);
+					return;
 				} finally {
 					clearTimeout(slow);
 					onChange();

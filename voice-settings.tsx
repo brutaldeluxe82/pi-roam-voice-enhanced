@@ -66,7 +66,7 @@ export function VoiceSection() {
 	const { t } = useMessages(messages);
 	const failureText = useFailureText();
 	const service = useHeld(VoiceService, NO_PARAMS, SERVICE_READ);
-	const { speaking, set } = useSpeaking();
+	const { speaking, old, set } = useSpeaking();
 	const fixed = usePreference(PausePreference);
 	const longest = usePreference(LongestPreference);
 	const action = useAction();
@@ -78,11 +78,11 @@ export function VoiceSection() {
 	const why = failureText(failure);
 	const model = modelOf(voices, speaker);
 	const languages = languagesOf(offerOf(voices, model));
-	const { language } = resolved(voices, speaker, speaking);
+	const { language } = resolved(voices, speaker, speaking, old);
 	/** Saves `next` and lets the Pi's voice speak like it. */
 	const save = (next: Speaking) => {
 		void action.overlap((ctx) => set(next, ctx));
-		const as = resolved(voices, speaker, next);
+		const as = resolved(voices, speaker, next, old);
 		if (as.voice !== "") playSample(as);
 	};
 	return (

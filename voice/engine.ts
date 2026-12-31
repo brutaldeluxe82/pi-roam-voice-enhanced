@@ -342,6 +342,9 @@ export class VoiceEngine {
 	#muted = false;
 	/** Finals waiting for cleanup and delivery, one after another, in the order spoken. */
 	#delivery: Promise<void> = Promise.resolve();
+	#deliveryCount = 0;
+	#stopGeneration = 0;
+	readonly #deliveryListeners = new Set<() => void>();
 	/** The cleanup call under way (aborted by a stop command, mute or voice mode ending). */
 	#cleanupAbort: AbortController | undefined;
 	/** What ends this person's utterances, sent to the room. */
@@ -378,7 +381,10 @@ export class VoiceEngine {
 		busy: () => this.#busy,
 		log: (message) => this.#log(message),
 		onError: (message) => this.#report(message),
-		onChange: () => this.#update(),
+		onChange: () => {
+			this.#deliveryChanged();
+			this.#update();
+		},
 	});
 	readonly #onDevices = (): void => {
 		void this.#logDevices();
@@ -521,6 +527,43 @@ export class VoiceEngine {
 		this.#update();
 	}
 
+	/** Whether no cleanup, stop, queued send, in-flight send or carried transcript remains. */
+	get deliveryIdle(): boolean {
+		return this.#deliveryCount === 0 && !this.#transcripts.pending;
+	}
+
+	/** Stop holds spoken text until a deliberate send. */
+	get deliveryPaused(): boolean {
+		return this.#transcripts.paused && !this.deliveryIdle;
+	}
+
+	resumeDelivery(): void {
+		this.#transcripts.resume();
+	}
+
+	get deliveryFailure(): { readonly text: string; readonly message: string } | undefined {
+		return this.#transcripts.failure;
+	}
+
+	retryDelivery(): void {
+		this.#transcripts.retryFailure();
+	}
+
+	/** Observe delivery ownership independently of the mounted composer's change callback. */
+	subscribeDelivery(listener: () => void): () => void {
+		this.#deliveryListeners.add(listener);
+		return () => this.#deliveryListeners.delete(listener);
+	}
+
+	#deliveryChanged(): void {
+		// A stop with nothing held must not prevent a later, new utterance being sent normally.
+		if (this.#transcripts.paused && this.#deliveryCount === 0 && !this.#transcripts.pending) {
+			this.#transcripts.resume();
+			return;
+		}
+		for (const listener of this.#deliveryListeners) listener();
+	}
+
 	/** Transcripts held back until the conversation is reachable again. */
 	get waiting(): number {
 		return this.#transcripts.waiting;
@@ -639,9 +682,9 @@ export class VoiceEngine {
 
 	/** Follows the conversation's current reference: call when it changes. */
 	rebind(): void {
-		if (!this.#running) return;
-		// What waits goes through the new reference.
+		// Even a stopped, retained engine may have messages waiting for this new reference.
 		if (this.#transcripts.size > 0) void this.#transcripts.flush();
+		if (!this.#running) return;
 		const chat = this.#chat();
 		const view = chat?.view;
 		if (view === this.#view) return;
@@ -1000,15 +1043,13 @@ export class VoiceEngine {
 		// "Stop" whose interim already stopped the agent is still a stop, not a message.
 		if (isStopCommand(text) && (stopped || this.#busy || this.#speaking())) {
 			this.#log("stop command: stopping");
-			// An earlier utterance still cleaning goes out as it was; stop still works on the raw words.
+			this.#stopGeneration++;
+			const chat = this.#chat();
+			if (!stopped && chat !== undefined) this.#transcripts.stopping(chat.stop());
+			this.#transcripts.pause();
+			// Preserve earlier words as dictionary-applied text, but hold them until an explicit send.
 			this.#cancelCleanup("stop command");
 			this.#muteCurrent("stop command");
-			void this.#chat()
-				?.stop()
-				.then(({ restored }) =>
-					this.#log(restored.length > 0 ? `stopped; ${restored.length} queued message(s) withdrawn` : "stopped"),
-				)
-				.catch((error: unknown) => this.#report(`Stop failed: ${messageOf(error)}`));
 			return;
 		}
 		const chat = this.#chat();
@@ -1023,13 +1064,26 @@ export class VoiceEngine {
 		// Talking to Pi interrupts, as in a conversation: a busy run is stopped before the first such message (unless
 		// its words stopped it already), so it is answered now. Work handed to a doer subagent keeps going.
 		// Utterances are cleaned and sent one after another, in the order spoken.
+		const generation = this.#stopGeneration;
+		this.#deliveryCount++;
+		this.#deliveryChanged();
 		this.#delivery = this.#delivery
-			.then(() => this.#deliverPrepared(text, prepared, interrupts, cleanup))
-			.catch((error: unknown) => this.#log(`delivery failed: ${messageOf(error)}`));
+			.then(() => this.#deliverPrepared(text, prepared, interrupts, cleanup, generation))
+			.catch((error: unknown) => this.#log(`delivery failed: ${messageOf(error)}`))
+			.finally(() => {
+				this.#deliveryCount--;
+				this.#deliveryChanged();
+			});
 	}
 
 	/** Cleans `prepared` (when enabled), validates the answer and queues it; falls back to `prepared` on any failure. */
-	async #deliverPrepared(raw: string, prepared: string, interrupts: boolean, cleanup: VoiceCleanup): Promise<void> {
+	async #deliverPrepared(
+		raw: string,
+		prepared: string,
+		interrupts: boolean,
+		cleanup: VoiceCleanup,
+		generation: number,
+	): Promise<void> {
 		let text = prepared;
 		if (this.#running && cleanup.enabled && cleanup.clean !== undefined && prepared.trim() !== "") {
 			const controller = new AbortController();
@@ -1048,10 +1102,6 @@ export class VoiceEngine {
 				}
 			} catch (error) {
 				if (controller.signal.aborted) {
-					if (messageOf(controller.signal.reason) === "stop command") {
-						this.#log("transcript dropped (stop command)");
-						return;
-					}
 					this.#log(`cleanup aborted (${messageOf(error)}); sending the transcript as it was`);
 				} else this.#log(`cleanup failed (${messageOf(error)}); sending the transcript as it was`);
 			} finally {
@@ -1061,7 +1111,7 @@ export class VoiceEngine {
 		}
 		if (text !== raw && this.#running) this.#hear(text);
 		rememberTranscript(raw, text);
-		this.#transcripts.push(text, interrupts);
+		this.#transcripts.push(text, interrupts && generation === this.#stopGeneration);
 	}
 
 	/** Aborts the cleanup call under way (it falls back to the text before cleanup); logs why. */

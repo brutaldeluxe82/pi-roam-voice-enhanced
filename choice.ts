@@ -69,7 +69,16 @@ export function resolved(
 	voices: Voices | null | undefined,
 	speaker: Speaker | null,
 	{ speed, language }: Speaking,
+	old: VoiceChoice | null = null,
 ): ResolvedVoice {
+	// Until a shared voice is chosen, the listener's available legacy voice remains audible without opening settings.
+	const legacy = adopted(voices ?? null, speaker, old);
+	if (legacy !== undefined)
+		speaker = {
+			model: legacy.model,
+			supertonic: legacy.model === "supertonic" ? legacy.voice : "",
+			qwen: legacy.model === "qwen" ? legacy.voice : "",
+		};
 	if (voices === null || voices === undefined)
 		return { voice: speaker?.[speaker.model] ?? "", speed, ...(language === undefined ? {} : { language }) };
 	const model = modelOf(voices, speaker);

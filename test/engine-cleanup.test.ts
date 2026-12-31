@@ -145,3 +145,44 @@ it("keeps finals in order and falls back when stopping aborts cleanup", async ()
 		f.restore();
 	}
 });
+
+it("holds an earlier cleanup on stop until explicitly sent, without restarting the run", async () => {
+	const sent: string[] = [];
+	let stops = 0;
+	const view = { entries: [], docs: { "pi.live": { run: {} } } };
+	const chat = {
+		chatMode: false,
+		view: { value: view, watch: async () => ({ value: view, start: async () => {} }) },
+		run: async (fn: (ctx: object) => Promise<unknown>) => ({ kind: "ok", value: await fn({}) }),
+		send: async (text: string) => {
+			sent.push(text);
+		},
+		stop: async () => {
+			stops++;
+			return { restored: [] };
+		},
+	};
+	const clean = (_text: string, signal: AbortSignal) =>
+		new Promise<string>((_resolve, reject) =>
+			signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+		);
+	const f = await fixture(() => chat, clean);
+	try {
+		f.socket.emit({ type: "final", text: "Ask Pyrrh", ms: 1 });
+		await new Promise((r) => setTimeout(r, 0));
+		f.socket.emit({ type: "final", text: "stop", ms: 1 });
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(stops, 1);
+		assert.deepEqual(sent, []);
+		assert.equal(f.engine.deliveryPaused, true);
+		f.engine.rebind();
+		await new Promise((r) => setTimeout(r, 10));
+		assert.deepEqual(sent, [], "rebind must not resume stopped delivery");
+		f.engine.resumeDelivery();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.deepEqual(sent, ["Ask Pi Roam"]);
+		assert.equal(stops, 1, "the explicit send must not stop the old run again");
+	} finally {
+		f.restore();
+	}
+});

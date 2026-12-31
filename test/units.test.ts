@@ -118,6 +118,18 @@ describe("Qwen", () => {
 		assert.equal(resolved(offered("ready", [], "missing"), null, own).voice, "");
 	});
 
+	it("uses an available legacy voice on upgrade before any settings page opens", () => {
+		const old = { engine: "supertonic", voice: "supertonic-M1", speed: 1.1, language: "en" };
+		const voices = offered("ready");
+		assert.equal(resolved(voices, null, speakingOf(null, old), old).voice, old.voice);
+		assert.equal(
+			resolved(voices, speaker, speakingOf(null, old), old).voice,
+			speaker.qwen,
+			"explicit shared choice wins",
+		);
+		assert.notEqual(resolved(voices, null, speakingOf(null, old), { ...old, voice: "gone" }).voice, "gone");
+	});
+
 	it("makes the voice of who manages the Pi everyone's, where nobody chose yet", () => {
 		const old = { engine: "supertonic", voice: "supertonic-M1", ...own };
 		assert.deepEqual(adopted(offered("ready"), null, old), { model: "supertonic", voice: "supertonic-M1" });

@@ -187,14 +187,15 @@ describe("voice transcripts waiting for the conversation", () => {
 		assert.deepEqual(errors, []);
 	});
 
-	it("drops a refused transcript with an error, and the oldest waiting beyond the limit", async () => {
+	it("keeps a refused transcript for explicit retry, and bounds the queue", async () => {
 		const { queue, next, errors, setTarget } = setup({ limit: 2 });
 		queue.push("refused");
 		(await next()).reject(new ChordError({ code: "forbidden", message: "no" }));
 		await queue.flush();
-		assert.equal(queue.size, 0);
-		// Chord v2 error messages carry no code prefix.
+		assert.equal(queue.size, 1);
+		assert.deepEqual(queue.failure, { text: "refused", message: "Send failed: no" });
 		assert.match(errors[0] ?? "", /Send failed: no$/);
+		queue.clear();
 		setTarget(undefined);
 		queue.push("a");
 		queue.push("b");

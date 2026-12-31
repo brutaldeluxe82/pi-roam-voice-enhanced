@@ -77,6 +77,11 @@ export const messages = voicePlugin.messages({
 		saved: "Saved",
 		notConfigured:
 			"Voice mode needs its speech server. An owner sets it up in Global's Settings, under Speech service. Qwen is downloaded there, too.",
+		deliveryFailed: "A voice message could not be sent. Copy it below or retry.",
+		retryDelivery: "Retry sending voice message",
+		heldAfterStop: "Voice messages held after stop.",
+		sendHeld: "Send held voice messages",
+		sendingEarlier: "Sending earlier voice messages before voice mode resumes.",
 		dictateOn: "Dictate",
 		dictateOff: "End dictation",
 		voiceOn: "Turn voice mode on",
@@ -117,7 +122,7 @@ export const messages = voicePlugin.messages({
 		cleanupHint: "Clean each final transcript before it is sent, and teach voice mode the words you use.",
 		cleanupEnabled: "Clean transcripts with a model",
 		cleanupEnabledHint:
-			"Removes filler words, fixes punctuation and spelling, and applies your dictionary. The transcript goes to the cleanup model, which may be a cloud model. Off: only the dictionary is applied.",
+			"Removes filler words, fixes punctuation and spelling, and applies your dictionary. The transcript goes to the cleanup model, which may be a cloud model. The first words on the start page use only the dictionary because no session exists yet. Off: only the dictionary is applied.",
 		cleanupModel: "Cleanup model",
 		cleanupModelHint:
 			"Which model tidies your transcripts. It runs through the session's own models; no extra key is needed.",
@@ -334,6 +339,11 @@ export const messages = voicePlugin.messages({
 		saved: "Gespeichert",
 		notConfigured:
 			"Der Sprachmodus braucht seinen Sprachserver. Ein Besitzer richtet ihn in den Einstellungen von Global ein, unter Sprachdienst. Auch Qwen wird dort heruntergeladen.",
+		deliveryFailed: "Eine Sprachnachricht konnte nicht gesendet werden. Kopiere sie unten oder versuche es erneut.",
+		retryDelivery: "Sprachnachricht erneut senden",
+		heldAfterStop: "Sprachnachrichten nach Stopp zurückgehalten.",
+		sendHeld: "Zurückgehaltene Sprachnachrichten senden",
+		sendingEarlier: "Frühere Sprachnachrichten werden gesendet, bevor der Sprachmodus fortgesetzt wird.",
 		dictateOn: "Diktieren",
 		dictateOff: "Diktat beenden",
 		voiceOn: "Sprachmodus einschalten",
@@ -375,7 +385,7 @@ export const messages = voicePlugin.messages({
 			"Bereinige jeden fertigen Transkript, bevor er gesendet wird, und bringe dem Sprachmodus deine Wörter bei.",
 		cleanupEnabled: "Transkripte mit einem Modell bereinigen",
 		cleanupEnabledHint:
-			"Entfernt Füllwörter, korrigiert Zeichensetzung und Rechtschreibung und wendet dein Wörterbuch an. Der Transkript geht an das Bereinigungsmodell, das ein Cloud-Modell sein kann. Aus: nur das Wörterbuch wird angewendet.",
+			"Entfernt Füllwörter, korrigiert Zeichensetzung und Rechtschreibung und wendet dein Wörterbuch an. Das Transkript geht an das Bereinigungsmodell, das ein Cloud-Modell sein kann. Die ersten Worte auf der Startseite nutzen nur das Wörterbuch, da noch keine Sitzung besteht. Aus: nur das Wörterbuch wird angewendet.",
 		cleanupModel: "Bereinigungsmodell",
 		cleanupModelHint:
 			"Welches Modell deine Transkripte aufräumt. Es läuft über die Modelle der Session; ein zusätzlicher Schlüssel ist nicht nötig.",

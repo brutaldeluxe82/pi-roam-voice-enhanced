@@ -46,6 +46,7 @@ the Pi's machine.
     also records the heard spelling as an alias.
   - Cleanup is soft-fail: any error, timeout (4 s) or implausible answer (empty, repeated, runaway or leaked prompt)
     sends the transcript as it was. Stop commands and talking over an answer work on the raw words.
+- **Held messages:** a spoken stop holds earlier unfinished voice messages rather than sending them and starting another run. Use **Send held voice messages** to send them deliberately. A refused message stays visible for copying or explicit retry. Undelivered messages are kept in the current page only; closing or reloading it can lose them.
 - **Start-page limitation:** the first utterance uses the dictionary but cannot use model cleanup before a session worker exists; subsequent utterances use the session worker. When ending a mode, already-spoken text is delivered in order; ongoing model cleanup is cancelled and any held text receives the dictionary without starting a new cleanup call.
 - **On a phone:** the tap that turns it on also unlocks the audio (iOS Safari plays audio only after a tap). The screen stays
   on meanwhile, where the browser can keep it on. If the browser holds the audio back (after a locked screen, or a page loaded
@@ -103,7 +104,7 @@ first tap on the microphone in any session, or in Global's Settings → Speech s
 - Who isn't an Admin of Global reads that an admin does it.
 - Later the Speech service's page downloads or removes a model in its row (people who may manage it, not agents). Removing
   the last one deletes everything, and the next tap on a microphone shows the list again.
-- Its models go into the Pi's cache folder (`badlogic.voice/models`), each file checked; a download that broke goes on
+- Its models go into the Pi's cache folder (`pi-roam-voice-enhanced/models`), each file checked; a download that broke goes on
   where it stopped. The Settings show how far it is, then the server's version and voices.
 - It listens on 127.0.0.1 only, on a free port, with a token made at each start. It starts and ends with the Pi, and is
   started again should it die.
@@ -114,7 +115,7 @@ first tap on the microphone in any session, or in Global's Settings → Speech s
 ### The model and the voice
 
 They are the whole Pi's: who manages the Speech service in Global chooses them on its page, for everyone (`speakers` table; each
-model keeps its voice). A voice somebody chose for themselves before 0.3 counts no more, but an admin's becomes the Pi's.
+model keeps its voice). Before a shared voice is chosen, an available previously saved personal voice is used as a fallback without opening settings; after a shared voice is chosen it takes precedence. An admin's old voice can be adopted for the Pi from the models settings.
 
 **A place may have a Speech service of its own**: in its Settings → Speech service, tap **Override here**, and choose there what
 speaks in the place and below it. The nearest one counts; until somebody chooses, it speaks as Global does. All share the one
@@ -135,7 +136,7 @@ server, its downloads and the end of speech, which stay in Global.
   of 0.3 s (long sentences) to 1.7 s (short ones) in all fall into the first sentences. Supertonic never waits for Qwen.
 - **Add a voice** for Qwen: **Record**, reading a short text aloud, or **Choose a file** the browser can play (WAV, MP3,
   M4A), 5 to 30 s; about 10 s is best. What is said is filled in, to correct. Kept are the words and what the model needs of
-  the sound, never the recording, in the Pi's data folder (`badlogic.voice/voices`), readable by the Pi's user only; they
+  the sound, never the recording, in the Pi's data folder (`pi-roam-voice-enhanced/voices`), readable by the Pi's user only; they
   stay when Qwen is removed. Use your own voice, or one whose owner agreed.
 - One voice speaks everything, with the accent of its recording. It is told the language it was recorded in, or the one a
   person set where that is neither English nor German; an answer that is surely English or German is spoken as that, from

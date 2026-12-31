@@ -8,18 +8,16 @@
 // audio play, else ends the mode. The state and an error are its label and
 // title; under the composer only an error shows, while it lasts (`VoiceStatus`).
 //
-// The engine (`voice/engine.ts`, p2's) is one per conversation shown: leaving the conversation (another session, a
-// subagent's tab) suspends its voice mode, coming back starts it again until a tap turns it off; closing the page ends
-// it. Each utterance becomes the person's message (AgentConversation's Send, as the composer's), the agent's answers
+// An engine belongs to a shown composer. Leaving stops its microphone; unfinished delivery stays in this page for its
+// original conversation. A previously active mode can resume after its pending delivery settles. Each utterance becomes the person's message (AgentConversation's Send, as the composer's), the agent's answers
 // are read aloud in the person's voice (their preference), and the prompt asks for spoken answers while it runs
 // (`VoiceMode`, on the session's worker).
 
 import { Composer, IconButton, Tooltip } from "@earendil-works/elanor-react";
-import { type Context, reportError, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { reportError, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import {
-	type Action,
 	type ConversationView,
 	type Held,
 	useAction,
@@ -51,18 +49,21 @@ import {
 	type Speaker,
 	SpeakerAt,
 	type Speaking,
+	type VoiceChoice,
 	VoiceCleanup,
 	VoiceMode,
 	VoiceService,
 	type Voices,
 } from "./contract.ts";
+import { DeliveryOwners } from "./delivery-owners.ts";
 import { DictateIcon, MicIcon, MicOffIcon, WaveIcon } from "./icons.tsx";
 import { KeptVoices } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
 import { useSpeaking } from "./speaking.ts";
 import { isNew, moveIn, moveOut, movingNow, START, StartChat } from "./start.ts";
-import { microphoneError, type VoiceChat, VoiceEngine, type VoicePhase, type VoicePlace } from "./voice/engine.ts";
+import { callValue, chatOf } from "./voice/chat.ts";
+import { microphoneError, VoiceEngine, type VoicePhase, type VoicePlace } from "./voice/engine.ts";
 import styles from "./voice.module.css";
 import { SetupSheet, tapOf, useSetupText } from "./voice-setup.tsx";
 
@@ -86,6 +87,8 @@ const live = {
 	},
 };
 
+const deliveries = new DeliveryOwners(() => live.changed());
+
 /** What the line reads of the speech service. */
 const STATUS_READ = ["setup"] as const;
 
@@ -95,12 +98,48 @@ const STATUS_READ = ["setup"] as const;
  */
 export function VoiceStatus({ where }: ComposerButtonProps) {
 	useSyncExternalStore(live.subscribe, () => live.version);
+	const { t } = useMessages(messages);
 	const service = useHeld(VoiceService, NO_PARAMS, STATUS_READ);
 	const setup = service.kind === "ready" ? service.held.data.setup : undefined;
 	const setupText = useSetupText()(setup);
 	const key = keyOf(where.session, where.conversation);
 	if (key === undefined) return null;
 	const engine = live.engines.get(key);
+	const paused = deliveries.paused(key);
+	for (const current of all.get(key) ?? [])
+		if (current.deliveryPaused && !paused.includes(current)) paused.push(current);
+	if (paused.length > 0)
+		return (
+			<output>
+				{t("heldAfterStop")}{" "}
+				<button
+					type="button"
+					onClick={() => {
+						for (const held of paused) held.resumeDelivery();
+					}}
+				>
+					{t("sendHeld")}
+				</button>
+			</output>
+		);
+	const failed = deliveries.failed(key);
+	for (const current of all.get(key) ?? [])
+		if (current.deliveryFailure && !failed.includes(current)) failed.push(current);
+	if (failed.length > 0) {
+		const held = failed[0]!;
+		return (
+			<div role="alert">
+				<p>
+					{t("deliveryFailed")} {held.deliveryFailure?.message}
+				</p>
+				<pre>{held.deliveryFailure?.text}</pre>
+				<button type="button" onClick={() => held.retryDelivery()}>
+					{t("retryDelivery")}
+				</button>
+			</div>
+		);
+	}
+	if (deliveries.pending(key)) return <output>{t("sendingEarlier")}</output>;
 	const refusal = engine?.running ? undefined : refused.get(key);
 	if (engine !== undefined && !engine.running && (refusal !== undefined || (setupText && remembered.has(key)))) {
 		const failed = refusal !== undefined || setup?.state === "failed";
@@ -163,9 +202,8 @@ const NO_READ = [] as const;
 const NO_PARAMS = {};
 
 /**
- * The conversations whose voice mode or dictation is on in this page (`session#conversation`): leaving one suspends it (the
- * microphone, the room and the audio let go), coming back starts it again, also after the plugin or the page was loaded
- * anew. Only a tap turning it off forgets it.
+ * The conversations whose voice mode or dictation is on or awaiting setup in this page. Navigation suspends the mode;
+ * pending delivery is owned separately until the original conversation is available.
  */
 const remembered = new KeptVoices();
 
@@ -235,7 +273,7 @@ function VoiceControl({
 	const ready = setup?.state === "ready";
 	const setupText = useSetupText()(setup);
 	const sheet = useSheet();
-	const { speaking } = useSpeaking();
+	const { speaking, old } = useSpeaking();
 	const [pause] = usePreference(PausePreference);
 	const [cleanupChoice] = usePreference(CleanupPreference);
 	const [dictionary] = usePreference(DictionaryPreference);
@@ -255,6 +293,7 @@ function VoiceControl({
 		voices,
 		speaker,
 		speaking,
+		old,
 		mode,
 		cleanupHold: cleanupHeld,
 		cleanupChoice,
@@ -319,6 +358,7 @@ function VoiceControl({
 		live.changed();
 	};
 	const press = (speaks: boolean) => {
+		if (!engine.running && deliveries.pending(key)) return;
 		const tap = tapFor(speaks);
 		engine.speaks = speaks;
 		if (tap === "toggle") return toggle();
@@ -375,6 +415,7 @@ function VoiceControl({
 							className={styles.button}
 							data-voice-button={active ? "on" : "off"}
 							data-voice-kind={speaks ? "voice" : "dictate"}
+							disabled={!on && deliveries.pending(key)}
 							density="default"
 							hierarchy="tertiary"
 							onClick={() => press(speaks)}
@@ -460,6 +501,7 @@ type EngineInputs = {
 	readonly voices: Voices | null;
 	readonly speaker: Speaker | null;
 	readonly speaking: Speaking;
+	readonly old: VoiceChoice | null;
 	readonly mode: Held<typeof VoiceMode>["can"]["send"];
 	readonly cleanupHold: Held<typeof VoiceCleanup> | undefined;
 	readonly cleanupChoice: CleanupChoice;
@@ -482,6 +524,7 @@ function useVoiceEngine({
 	voices,
 	speaker,
 	speaking,
+	old,
 	mode,
 	cleanupHold,
 	cleanupChoice,
@@ -502,6 +545,7 @@ function useVoiceEngine({
 		voices,
 		speaker,
 		speaking,
+		old,
 		run,
 		ask,
 		mode,
@@ -518,6 +562,7 @@ function useVoiceEngine({
 			voices,
 			speaker,
 			speaking,
+			old,
 			run,
 			ask,
 			mode,
@@ -559,11 +604,16 @@ function useVoiceEngine({
 				if (start === undefined) return chatOf(now.current.feed, now.current.run);
 				return start.chat && { ...start.chat, run: now.current.run };
 			},
-			settings: () => resolved(now.current.voices, now.current.speaker, now.current.speaking),
+			settings: () => resolved(now.current.voices, now.current.speaker, now.current.speaking, now.current.old),
 			cleanup: () => {
 				const { cleanupChoice: chosen, dictionary: words, cleanupHold: held, cleanRun } = now.current;
 				const clean = held?.can.send?.clean;
-				const language = resolved(now.current.voices, now.current.speaker, now.current.speaking).language;
+				const language = resolved(
+					now.current.voices,
+					now.current.speaker,
+					now.current.speaking,
+					now.current.old,
+				).language;
 				return {
 					dictionary: words,
 					enabled: chosen.enabled,
@@ -647,6 +697,7 @@ function useVoiceEngine({
 		const mine = all.get(key) ?? new Set<VoiceEngine>();
 		mine.add(engine);
 		all.set(key, mine);
+		const unsubscribeDelivery = engine.subscribeDelivery(() => live.changed());
 		const leave = () => {
 			const left = engine.left();
 			if (left !== undefined) remembered.leave(key, left);
@@ -657,20 +708,35 @@ function useVoiceEngine({
 			// it made, or ends.
 			leave();
 			removeEventListener("pagehide", leave);
+			unsubscribeDelivery();
 			if (start !== undefined) remembered.delete(key);
 			if (start?.text !== undefined && engine.running) moveOut(engine, start.text, live.changed);
-			else engine.stop();
+			else {
+				engine.stop();
+				if (start === undefined) deliveries.retain(key, engine);
+			}
 			if (live.engines.get(key) === engine) live.engines.delete(key);
 			mine.delete(engine);
 			if (mine.size === 0) all.delete(key);
 			live.changed();
 		};
 	}, [engine, key, start]);
-	// Back on a conversation whose voice mode was on, or ready after a wait for it: it starts (blocked audio waits for a
-	// touch), once somebody sees the page. Started a turn later: a mount taken back at once (StrictMode's replay) never
-	// starts a second microphone.
+	const deliveryOwner = useRef({});
+	useLayoutEffect(() => {
+		if (start !== undefined) return;
+		const owner = deliveryOwner.current;
+		deliveries.bind(key, owner, place);
+		return () => deliveries.unbind(key, owner);
+	}, [key, place, start]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new feed changes the retained engines' target.
 	useEffect(() => {
-		if (!ready) return;
+		deliveries.refresh(key);
+	}, [key, feed]);
+	// Once setup is ready, a mode requested here starts when somebody sees the page. Started a turn later: a mount taken back at once (StrictMode's replay) never
+	// starts a second microphone.
+	const deliveryPending = deliveries.pending(key);
+	useEffect(() => {
+		if (!ready || deliveryPending) return;
 		const start = () => {
 			if (document.hidden || !remembered.has(key) || engine.running || engine.phase === "error") return;
 			// One microphone per conversation in the page: a second composer of it (another pane) starts none.
@@ -684,19 +750,19 @@ function useVoiceEngine({
 			clearTimeout(starting);
 			document.removeEventListener("visibilitychange", start);
 		};
-	}, [engine, key, ready]);
+	}, [engine, key, ready, deliveryPending]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the engine reads the new feed through `now`.
 	useEffect(() => engine.rebind(), [engine, feed]);
 	// The person's voice reaches the room.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the engine reads the voice through `now`.
-	useEffect(() => engine.voiceChanged(), [engine, voices, speaker, speaking]);
+	useEffect(() => engine.voiceChanged(), [engine, voices, speaker, speaking, old]);
 	// The worker's switch follows the engine: on while it runs (set again for a new object: a worker that started
 	// again forgot it), off when it stops; its language, the voice's.
 	// Dictation leaves the agent as it is: only voice mode asks for spoken answers.
 	// Said already while the start page's engine is on its way here: the first answer is a spoken one too.
 	const coming = moving?.engine.speaks === true && (view == null || comes);
 	const running = (engine.running && engine.speaks) || coming;
-	const language = running ? resolved(voices, speaker, speaking).language : undefined;
+	const language = running ? resolved(voices, speaker, speaking, old).language : undefined;
 	useEffect(() => {
 		if (mode === undefined) return;
 		if (!running && !wasOn.has(mode)) return;
@@ -713,38 +779,6 @@ function useVoiceEngine({
 
 /** The switches this page set on (by their object), so turning off is said only to one that was told on. */
 const wasOn = new WeakSet<object>();
-
-/**
- * The conversation as voice mode uses it: its view (Read), sending as the person (Send), stopping the agent (Stop),
- * each call through `run`.
- */
-function chatOf(feed: Held<typeof AgentConversation> | undefined, run: Action["overlap"]): VoiceChat | undefined {
-	const view = feed?.can.read?.view;
-	const send = feed?.can.send?.submit;
-	const stop = feed?.can.stop?.abort;
-	if (view === undefined || send === undefined) return undefined;
-	return {
-		// The feed's `view` is Durable's conversation view, sent as `unknown()` (no schema).
-		view: view as VoiceChat["view"],
-		chatMode: false,
-		agentName: "Pi",
-		run,
-		// What the person says while the agent works reaches it at its next step, as a press of Send does (a message
-		// that interrupts stops the run first: `voice/transcripts.ts`).
-		send: (text, requestId) => callValue(run, (ctx) => send({ parts: [text], whenBusy: "steer", requestId }, ctx)),
-		stop: async () => {
-			if (stop !== undefined) await callValue(run, (ctx) => stop(ctx));
-			return { restored: [] };
-		},
-	};
-}
-
-/** `call`'s value through `run`; its refusal rejects with its words (the engine reports it, or tries again). */
-async function callValue<T>(run: Action["overlap"], call: (ctx: Context) => Promise<T>): Promise<T> {
-	const result = await run(call);
-	if (result.kind === "failed") throw new Error(result.error);
-	return result.value;
-}
 
 /** `promise`, rejected at once when `signal` aborts (the engine's cleanup timeout or a stop command). */
 function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {

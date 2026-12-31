@@ -4,7 +4,8 @@
 
 - Merge upstream 0.4.0, including dictation, smart endings, Qwen and start-page voice, with the enhanced cleanup and dictionary.
 - Model cleanup needs a session worker: the first start-page utterance receives the dictionary but not model cleanup.
-- Upstream chooses the voice for the Pi rather than per person; existing speed and language remain personal.
+- Upstream chooses the voice for the Pi rather than per person; existing speed and language remain personal. Before a shared voice is chosen, an available legacy personal voice remains a playback fallback.
+- A spoken stop holds earlier unfinished messages for an explicit send; delivery ownership stays with their conversation across navigation while the page remains open.
 - A specifically chosen cleanup model no longer falls back to a different model if unavailable.
 
 ## [0.3.1]
