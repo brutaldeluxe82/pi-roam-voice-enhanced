@@ -5,6 +5,7 @@ use crate::api::{number, refuse, App};
 use crate::segmenter::{Event, Segmenter, MAX_SILENCE, MIN_SILENCE, RATE};
 use crate::socket::{self, Bounds, Out};
 use crate::speech::{Decoder, Speech, NOT_READY};
+use crate::endings::{Asked, Endings, Turn};
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -13,6 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use speech_engine::Said;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -33,6 +35,24 @@ pub fn asked_silence(query: &HashMap<String, String>) -> Result<Option<f32>, Res
         .map_err(|error| refuse(StatusCode::BAD_REQUEST, "invalid_config", &error))
 }
 
+/// `turn` and `fixed` of a client's `vad` (`endings.rs`).
+pub fn parse_turn(body: &Value) -> Result<Asked, String> {
+    let fixed = body.get("fixed").map(|value| parse_silence(Some(value)).map_err(|error| error.replace("silence", "fixed"))).transpose()?;
+    Ok(Asked { turn: body.get("turn").and_then(Value::as_bool), fixed })
+}
+
+/// The same of a request: `?turn=1&fixed=0.8`; a refusal when it isn't one.
+pub fn asked_turn(query: &HashMap<String, String>) -> Result<Asked, Response> {
+    let mut body = json!({});
+    if let Some(turn) = query.get("turn") {
+        body["turn"] = (turn == "1").into();
+    }
+    if let Some(fixed) = query.get("fixed") {
+        body["fixed"] = fixed.clone().into();
+    }
+    parse_turn(&body).map_err(|error| refuse(StatusCode::BAD_REQUEST, "invalid_config", &error))
+}
+
 /// 16-bit little-endian PCM as samples.
 pub fn samples(data: &[u8]) -> Vec<f32> {
     data.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0).collect()
@@ -41,16 +61,28 @@ pub fn samples(data: &[u8]) -> Vec<f32> {
 /// A connection's decodes: their texts go out in the order spoken, even when a later one is done first.
 pub struct Finals {
     decoder: Decoder,
-    order: mpsc::UnboundedSender<(Instant, JoinHandle<anyhow::Result<String>>)>,
+    order: mpsc::UnboundedSender<(Instant, Turn, JoinHandle<anyhow::Result<Said>>)>,
 }
 
 impl Finals {
     pub fn new(speech: Arc<Speech>, out: Arc<Out>) -> Self {
-        let (order, mut texts) = mpsc::unbounded_channel::<(Instant, JoinHandle<anyhow::Result<String>>)>();
+        let (order, mut texts) = mpsc::unbounded_channel::<(Instant, Turn, JoinHandle<anyhow::Result<Said>>)>();
+        let judge = speech.clone();
         tokio::spawn(async move {
-            while let Some((started, text)) = texts.recv().await {
+            while let Some((started, turn, text)) = texts.recv().await {
                 match text.await {
-                    Ok(Ok(text)) => out.json(json!({ "type": "final", "text": text, "ms": started.elapsed().as_millis() as u64 })),
+                    Ok(Ok(said)) => {
+                        let noise = judge.noise(&said, turn.shape.voice);
+                        let why = turn.line(&said, noise);
+                        eprintln!("turn: {why}");
+                        let text = if noise { "" } else { &*said.text };
+                        let silence = rounded(turn.shape.silent);
+                        let mut message = json!({ "type": "final", "text": text, "ms": started.elapsed().as_millis() as u64, "why": why, "silence": silence });
+                        if turn.open(text) {
+                            message["unfinished"] = true.into();
+                        }
+                        out.json(message);
+                    }
                     Ok(Err(error)) => eprintln!("listen: {error:#}"),
                     Err(error) => eprintln!("listen: {error}"),
                 }
@@ -63,12 +95,26 @@ impl Finals {
         self.decoder.pause(samples);
     }
 
-    pub fn end(&mut self, samples: Vec<f32>) {
-        let _ = self.order.send((Instant::now(), self.decoder.end(samples)));
+    /// What was said up to the pause now going on, once it is decoded.
+    pub fn said(&self) -> Option<&Said> {
+        self.decoder.said()
+    }
+
+    pub fn end(&mut self, samples: Vec<f32>, turn: Turn) {
+        let _ = self.order.send((Instant::now(), turn, self.decoder.end(samples)));
     }
 
     pub fn forget(&mut self) {
         self.decoder.forget();
+    }
+
+    /// This much of the utterance is over, and it goes on.
+    pub fn piece(&mut self, samples: Vec<f32>) {
+        self.decoder.piece(samples);
+    }
+
+    pub fn reset(&mut self) {
+        self.decoder.reset();
     }
 }
 
@@ -77,15 +123,20 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         Ok(silence) => silence,
         Err(refusal) => return refusal,
     };
+    let turn = match asked_turn(&query) {
+        Ok(turn) => turn,
+        Err(refusal) => return refusal,
+    };
     if !app.speech.models.ready() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "not_ready", NOT_READY);
     }
     let mut segmenter = app.speech.segmenter(silence);
     upgrade.max_message_size(1 << 20).on_upgrade(move |socket| async move {
-        let _user = app.speech.connect();
+        let _user = app.speech.connect(false);
         let out = Out::new(Bounds::NONE);
         let mut messages = socket::run(socket, out.clone());
         let mut finals = Finals::new(app.speech.clone(), out.clone());
+        let mut endings = Endings::new(app.speech.clone(), turn);
         out.json(json!({ "type": "ready", "sampleRate": RATE, "silence": rounded(segmenter.silence()) }));
         let mut last = Instant::now();
         let mut stall = tokio::time::interval(Duration::from_millis(200));
@@ -93,20 +144,23 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
             let events = tokio::select! {
                 _ = stall.tick() => {
                     let idle = last.elapsed().as_secs_f32();
-                    if !segmenter.stalled(idle) {
+                    if !endings.stalled(&segmenter, idle) {
                         continue;
                     }
                     eprintln!("listen: audio stalled {idle:.1} s mid-utterance; ending it");
                     segmenter.flush()
                 }
+                answer = endings.answer() => endings.answered(answer, &mut segmenter, finals.said()).into_iter().collect(),
                 message = messages.next() => match message {
                     None => break,
                     Some(Message::Binary(data)) => {
                         last = Instant::now();
-                        segmenter.accept(&samples(&data))
+                        let mut events = segmenter.accept(&samples(&data));
+                        events.extend(endings.listen(&mut segmenter, finals.said()));
+                        events
                     }
                     Some(Message::Text(text)) => {
-                        command(&text, &mut segmenter, &mut finals, &out);
+                        command(&text, &mut segmenter, &mut finals, &mut endings, &out);
                         continue;
                     }
                     Some(_) => continue,
@@ -117,9 +171,10 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
                     Event::Start => out.json(json!({ "type": "speech_start" })),
                     Event::Pause(samples) => finals.pause(samples),
                     Event::Resume => finals.forget(),
+                    Event::Piece(samples) => finals.piece(samples),
                     Event::End(samples) => {
                         out.json(json!({ "type": "speech_end" }));
-                        finals.end(samples);
+                        finals.end(samples, endings.why(&segmenter));
                     }
                 }
             }
@@ -132,20 +187,21 @@ pub fn rounded(seconds: f32) -> f64 {
     (seconds as f64 * 1e4).round() / 1e4
 }
 
-fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, out: &Out) {
+fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, endings: &mut Endings, out: &Out) {
     let Ok(body) = serde_json::from_str::<Value>(text) else { return };
     match body.get("type").and_then(Value::as_str) {
         Some("reset") => {
             let speaking = segmenter.speaking;
             segmenter.reset();
-            finals.forget();
+            finals.reset();
             if speaking {
                 out.json(json!({ "type": "speech_end" }));
             }
         }
-        Some("vad") => match parse_silence(body.get("silence")) {
-            Ok(silence) => {
-                segmenter.set_silence(silence);
+        Some("vad") => match parse_silence(body.get("silence")).and_then(|silence| Ok((silence, parse_turn(&body)?))) {
+            Ok((silence, turn)) => {
+                endings.set(turn);
+                if endings.on { segmenter.extend_silence(silence) } else { segmenter.set_silence(silence) }
                 out.json(json!({ "type": "vad", "silence": rounded(segmenter.next_silence()) }));
             }
             Err(message) => out.json(json!({ "type": "error", "code": "invalid_config", "message": message })),

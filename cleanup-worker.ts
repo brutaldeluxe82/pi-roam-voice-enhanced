@@ -168,7 +168,7 @@ export function serveCleanup(host: FacetHost<PiRoamPrincipal>): void {
 							candidates.push(candidate);
 						};
 						add(args.model ?? undefined);
-						add(await activeModel(open, settings.value, conversation, ctx));
+						if (args.model === null) add(await activeModel(open, settings.value, conversation, ctx));
 						if (candidates.length === 0) return fallback;
 						const system = buildCleanupSystemPrompt({
 							prompt: args.prompt,

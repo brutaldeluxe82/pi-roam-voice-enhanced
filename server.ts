@@ -8,14 +8,18 @@ import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { serveBridge } from "./bridge.ts";
 import { serveCleanupModels } from "./cleanup-models.ts";
+import { SpeechDoors } from "./contract.server.ts";
 import {
 	CleanupPreference,
 	DictionaryPreference,
+	LongestPreference,
 	PausePreference,
 	SPEECH_SWITCHES,
+	SpeakingPreference,
 	SpeechToolsKind,
 	VoicePreference,
 } from "./contract.ts";
+import { DOOR, serveDoor } from "./door.ts";
 import { serveOwnSpeech } from "./own-speech.ts";
 import { voicePlugin } from "./plugin.ts";
 import { serveRoutes } from "./routes.ts";
@@ -30,8 +34,17 @@ export default defineFacet((host, self) => {
 	serveStore(host);
 	serveOwnSpeech(host);
 	serveSpeech(host);
+	serveDoor(host);
 	serveBridge(host);
 	serveRoutes(host);
 	serveCleanupModels(host);
-	self.contribute(Preferences, [VoicePreference, PausePreference, DictionaryPreference, CleanupPreference]);
+	self.contribute(SpeechDoors, DOOR);
+	self.contribute(Preferences, [
+		VoicePreference,
+		SpeakingPreference,
+		PausePreference,
+		LongestPreference,
+		DictionaryPreference,
+		CleanupPreference,
+	]);
 });
